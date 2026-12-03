@@ -44,13 +44,18 @@ function normalizeValue(val, { keepDecimals = null, keepAsString = false } = {})
   return str.toUpperCase();
 }
 
-function buildCellUpdates(payload = {}) {
+function 
+buildCellUpdates(payload = {}) {
   const updates = [];
   const pushCell = (addr, val, opts = {}) => {
-    if (!addr) return;
-    const cleaned = normalizeValue(val, opts);
-    updates.push({ addr, value: cleaned === "" ? null : cleaned });
+  if (!addr) return;
+  const effectiveOpts = {
+    keepAsString: opts.keepDecimals ? false : (opts.keepAsString ?? true),
+    ...opts,
   };
+  const cleaned = normalizeValue(val, effectiveOpts);
+  updates.push({ addr, value: cleaned === "" ? null : cleaned });
+};
 
   // 1. Top booking
   const rawTop = payload.topBooking || payload.s || {};
@@ -61,7 +66,7 @@ function buildCellUpdates(payload = {}) {
 
   const STRING_ONLY_TOP_KEYS = new Set([
   "regNo",
-  "booking",
+  "bookingNo",
   "faxNo1",
   "faxNo2",
   "faxNo3",
@@ -122,9 +127,9 @@ function buildCellUpdates(payload = {}) {
 
   // 7. Contacts & Remarks
   const contacts = payload.contactsAndRemarks || {};
-  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo1, contacts.faxNo1);
-  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo2, contacts.faxNo2);
-  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo3, contacts.faxNo3);
+  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo1, contacts.faxNo1, { keepAsString: true });
+  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo2, contacts.faxNo2, { keepAsString: true });
+  pushCell(ACL01_MAP.contactsAndRemarks?.faxNo3, contacts.faxNo3, { keepAsString: true });
 
   const mailSpec = ACL01_MAP.contactsAndRemarks?.shipperMailAddress;
   if (mailSpec) {
@@ -161,6 +166,7 @@ function buildCellUpdates(payload = {}) {
 
   return updates;
 }
+
 
 function vbsStr(val) {
   if (val === null || val === undefined) return '""';
@@ -207,6 +213,7 @@ Set wsPage2 = wb.Worksheets("2nd page")
 ${cellLines}
 
 xl.CalculateFull
+
 
 ' Replace template filename in the PDF top-left header with SPX no.
 wsSO.PageSetup.LeftHeader = ${vbsStr(leftHeaderVal)}
