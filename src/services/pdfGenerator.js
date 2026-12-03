@@ -23,25 +23,25 @@ const SO_PRINT_ROWS = [
 function filterValidContainers(containers = []) {
   if (!Array.isArray(containers)) return [];
   return containers.filter(
-    (c) => c && typeof c === "object" && String(c.containerNo ?? "").trim() !== ""
+    (c) => c && typeof c === "object" && String(c.containerNo ?? c.no ?? "").trim() !== ""
   );
 }
 
-function normalizeValue(val, { keepDecimals = null } = {}) {
+function normalizeValue(val, { keepDecimals = null, keepAsString = false } = {}) {
   if (val === undefined || val === null) return "";
   if (typeof val === "number") {
     if (!Number.isFinite(val)) return "";
     return keepDecimals != null ? Number(val.toFixed(keepDecimals)) : val;
   }
-  const str = String(val).replace(/^'+/, "");
+  const str = String(val).replace(/^'+/, "").trim();
   if (!str) return "";
-  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(str.trim())) {
-    const num = Number(str.trim());
+  if (!keepAsString && /^[+-]?(\d+\.?\d*|\.\d+)$/.test(str)) {
+    const num = Number(str);
     if (Number.isFinite(num)) {
       return keepDecimals != null ? Number(num.toFixed(keepDecimals)) : num;
     }
   }
-  return str.replace(/[a-z]/g, (ch) => ch.toUpperCase());
+  return str.toUpperCase();
 }
 
 function buildCellUpdates(payload = {}) {
@@ -53,9 +53,22 @@ function buildCellUpdates(payload = {}) {
   };
 
   // 1. Top booking
-  const topBooking = payload.topBooking || {};
+  const rawTop = payload.topBooking || payload.s || {};
+  const topBooking = {
+    ...rawTop,
+    regNo: String(rawTop.regNo ?? "8").trim() || "8",
+  };
+
+  const STRING_ONLY_TOP_KEYS = new Set([
+  "regNo",
+  "booking",
+  "faxNo1",
+  "faxNo2",
+  "faxNo3",
+]);
   for (const [key, addr] of Object.entries(ACL01_MAP.topBooking || {})) {
-    pushCell(addr, topBooking[key]);
+    if (key === "spx") continue;
+    pushCell(addr, topBooking[key], { keepAsString: STRING_ONLY_TOP_KEYS.has(key) });
   }
 
   // 2. Parties
@@ -155,7 +168,7 @@ function vbsStr(val) {
   return `"${s}"`;
 }
 
-function buildVbScript({ templatePath, pdfPath, cells }) {
+function buildVbScript({ templatePath, pdfPath, spxNo, cells }) {
   const cellLines = cells
     .filter((c) => c.value !== null && c.value !== undefined && c.value !== "")
     .map((c) => {
@@ -166,10 +179,13 @@ function buildVbScript({ templatePath, pdfPath, cells }) {
 
   const checkArrStr = SO_CHECK_CELLS.map(vbsStr).join(", ");
   const rowArrStr = SO_PRINT_ROWS.join(", ");
+  const cleanSpx = String(spxNo || "SPX-00-00").trim().toUpperCase() || "SPX-00-00";
+  // Excel header codes: font + size + slate-blue RGB (#4B72B0)
+  const leftHeaderVal = `&"Arial,Regular"&10&K4B72B0${cleanSpx}`;
 
   return `Option Explicit
 
-Dim xl, wb, wsAcl, wsSO, wsItems
+Dim xl, wb, wsAcl, wsSO, wsItems, wsPage2
 Dim lastPrintRow, chkRow, valStr
 Dim lastRow, g, chkCells, printRows, chkVal
 
@@ -186,10 +202,14 @@ Set wb = xl.Workbooks.Open(${vbsStr(templatePath)}, False, True)
 Set wsAcl = wb.Worksheets("ACL01")
 Set wsSO = wb.Worksheets("SO")
 Set wsItems = wb.Worksheets("ITEMS")
+Set wsPage2 = wb.Worksheets("2nd page")
 
 ${cellLines}
 
 xl.CalculateFull
+
+' Replace template filename in the PDF top-left header with SPX no.
+wsSO.PageSetup.LeftHeader = ${vbsStr(leftHeaderVal)}
 
 ' 1. ITEMS sheet PrintArea ($B$1:$AU$<lastPrintRow>)
 lastPrintRow = 26
@@ -226,6 +246,7 @@ xl.ActiveSheet.ExportAsFixedFormat 0, ${vbsStr(pdfPath)}
 wb.Close False
 xl.Quit
 
+Set wsPage2 = Nothing
 Set wsItems = Nothing
 Set wsSO = Nothing
 Set wsAcl = Nothing
@@ -251,9 +272,13 @@ class PdfGeneratorService {
     const vbsPath = path.join(os.tmpdir(), `dr_export_${id}.vbs`);
     const pdfPath = path.join(os.tmpdir(), `dr_pdf_${id}.pdf`);
 
+    const top = payload.topBooking || payload.s || {};
+    const spxNo = String(top.spx ?? "").trim() || "SPX-00-00";
+
     const vbsCode = buildVbScript({
       templatePath: this.templatePath,
       pdfPath,
+      spxNo,
       cells: buildCellUpdates(payload),
     });
 

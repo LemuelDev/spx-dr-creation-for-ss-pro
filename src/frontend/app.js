@@ -5,7 +5,7 @@
    Sections
      1. Settings and small helpers
      2. Field builders (HTML for inputs)
-     3. Page layout
+     3. Page layout (and Notify 2)
      4. Section navigation
      5. Repeaters (items, marks, containers)
      6. Line counters
@@ -15,7 +15,7 @@
     10. Drafts and autosave
     11. Modal and toast
     12. Validation
-    13. Output (Process)
+    13. Process (send to the backend, download TXT and PDF)
     14. Start-up
    ========================================================================== */
 
@@ -27,18 +27,30 @@
 // Maximum characters per line in the multi-line boxes (adjust to the real limit).
 const LINE = 35;
 
+// Maximum number of boxes (same as the Excel template).
+const MAX = { items: 10, marks: 3, cons: 14 };
+
 const $  = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-// Default values used when the form is cleared or a field is missing in a draft.
 // Unit type -> unit code. A container unit type of PACKAGES uses code PK (edit if your code differs).
 const UNIT_CODES = { UNITS: 'NE', PACKAGES: 'PK' };
 
+// Default values used when the form is cleared or a field is missing in a draft.
+// (Reg no. is not on the page: it always stays 8 in the Excel template.)
 const DEFAULTS = {
-  reg: '8',
   cyNotify: '0', n1: '0', n2: '0', n3: '0',
   blPcs: '1', fag: '1', delX: '51', fwd: 'SPX(U)',
 };
+
+// SPX no. format: SPX-12-05 (the user types digits, the hyphens are added).
+// Change the pattern if your real numbers look different.
+const SPX_PATTERN = /^SPX-\d{2}-\d{2,4}$/;
+function formatSpx(raw) {
+  const digits = String(raw).replace(/^SPX/i, '').replace(/\D/g, '');
+  if (!digits) return '';
+  return 'SPX-' + digits.slice(0, 2) + (digits.length > 2 ? '-' + digits.slice(2, 6) : '');
+}
 
 // Number -> "TWO (2) CONTAINERS ONLY"
 function words(n) {
@@ -146,7 +158,7 @@ $('#main').innerHTML = [
   // 1. Booking
   section('s1', 1, 'Booking', 'Carrier auto-fills its code and notify parties', `
     <div class="g">
-      ${F('reg', 'Reg no.', { v: '8', ro: 1 })}
+      ${F('spx', 'SPX no.', { p: 'SPX-12-05', l: 12 })}
       ${F('carrier', 'Carrier', { ac: 'car', p: 'Search carrier...' })}
       ${F('carrierCode', 'Code', { l: 4 })}
       ${F('booking', 'Booking no.')}
@@ -169,7 +181,7 @@ $('#main').innerHTML = [
       ${F('attach', 'Attach')}
     </div>`),
 
-  // 2. Parties
+  // 2. Parties (+ optional second notify party)
   section('s2', 2, 'Parties', 'Max 2 lines for names, 5 for addresses (up to 2 notify parties)', `
     <div class="g g3">
       ${party('sh', 'Shipper')}
@@ -180,8 +192,6 @@ $('#main').innerHTML = [
     <div style="margin-top:10px">
       <button type="button" class="add" id="addNotify2">+ Add notify 2</button>
     </div>`),
-
-    
 
   // 3. Vessel and routing
   section('s3', 3, 'Vessel & routing', 'Pick a location and codes fill themselves', `
@@ -236,7 +246,7 @@ $('#main').innerHTML = [
     <div class="ccount">
       <label class="f">
         <span>How many containers?</span>
-        <input type="number" id="ccount" min="0" max="60" value="0" style="text-transform:none">
+        <input type="number" id="ccount" min="0" max="${MAX.cons}" value="0" style="text-transform:none">
       </label>
       <button id="cm">-</button>
       <button id="cp">+</button>
@@ -252,29 +262,26 @@ $('#main').innerHTML = [
       ${F('fax3', 'Fax no. 3')}
     </div>
     <div class="g g3" style="margin-top:12px">
-      ${T('mail', "Shipper's mail address", '3,60', { rows: 2 })}
-      ${T('rem', 'Remarks', '10,60', { rows: 4 })}
+      ${T('mail', "Shipper's mail address", '3,70', { rows: 2 })}
+      ${T('rem', 'Remarks', '10,35', { rows: 4 })}
     </div>`),
 
 ].join('');
 
-const MAX_NOTIFY_PARTIES = 2; // Primary Notify + Notify 2 max
 
-function hasNotify2Block() {
-  return !!$('#notify2Box');
-}
+/* ---------- Notify 2 (optional second notify party) ---------- */
 
+const hasNotify2 = () => !!$('#notify2Box');
+
+// The "+ Add notify 2" button is hidden while Notify 2 is shown.
 function syncNotify2Button() {
   const btn = $('#addNotify2');
-  if (!btn) return;
-  const atLimit = $$('[id^="notify2Box"], [data-f="nt2N"]').length > 0 && hasNotify2Block();
-  btn.style.display = atLimit || MAX_NOTIFY_PARTIES < 2 ? 'none' : '';
+  if (btn) btn.style.display = hasNotify2() ? 'none' : '';
 }
 
 function addNotify2(values = {}) {
-  if (hasNotify2Block()) return $('#notify2Box');
+  if (hasNotify2()) return $('#notify2Box');
 
-  const wrap = $('#extraNotify');
   const box = document.createElement('div');
   box.id = 'notify2Box';
   box.className = 'rc';
@@ -285,21 +292,16 @@ function addNotify2(values = {}) {
       <button type="button" class="x" id="rmNotify2" title="Remove Notify 2">&#10005;</button>
     </div>
     <div class="rb">
-      <div class="g g2">
+      <div class="g g3">
         ${T('nt2N', 'Notify 2 name', '2,' + LINE, { rows: 2 })}
         ${T('nt2A', 'Notify 2 address', '5,' + LINE, { rows: 5 })}
       </div>
     </div>`;
-
-  wrap.append(box);
+  $('#extraNotify').append(box);
 
   if (values.nt2N != null) set('nt2N', values.nt2N);
   if (values.nt2A != null) set('nt2A', values.nt2A);
-
-  $$('textarea', box).forEach((ta) => {
-    enforceLineLimits(ta);
-    updateCounter(ta);
-  });
+  $$('textarea', box).forEach((ta) => { enforceLineLimits(ta); updateCounter(ta); });
 
   syncNotify2Button();
   return box;
@@ -314,16 +316,13 @@ function removeNotify2() {
 
 $('#addNotify2').onclick = () => {
   addNotify2();
-  const firstInput = $('[data-f="nt2N"]');
-  if (firstInput) firstInput.focus();
+  const first = stat('nt2N');
+  if (first) first.focus();
   saveSoon();
 };
 
 document.addEventListener('click', (e) => {
-  if (e.target.id === 'rmNotify2') {
-    e.stopPropagation();
-    removeNotify2();
-  }
+  if (e.target.id === 'rmNotify2') removeNotify2();
 });
 
 
@@ -389,7 +388,7 @@ const KIND = {
 
   // SO description item
   items: () => `
-     ${T('desc', 'Description of goods', '25,' + LINE, { r: 1, rows: 8, c: 'wide' })}
+    ${T('desc', 'Description of goods', '25,' + LINE, { r: 1, rows: 8, c: 'wide' })}
     <div class="g wide">
       ${F('hs', 'HS code', { r: 1 })}
       ${F('units', 'No. units', { r: 1 })}
@@ -479,22 +478,28 @@ function setCount(kind, n) {
   calc(kind === 'cons');
 }
 
-$('#addItem').onclick = () => { addCard('items'); renumber('items'); calc(); };
-$('#addMark').onclick = () => { addCard('marks'); renumber('marks'); };
+$('#addItem').onclick = () => {
+  if ($('#items').children.length >= MAX.items) return toast(`Maximum of ${MAX.items} items`);
+  addCard('items'); renumber('items'); calc();
+};
+$('#addMark').onclick = () => {
+  if ($('#marks').children.length >= MAX.marks) return toast(`Maximum of ${MAX.marks} marks`);
+  addCard('marks'); renumber('marks');
+};
 
 // Container count controls
-$('#ccount').onchange = (e) => setCount('cons', Math.max(0, Math.min(60, +e.target.value || 0)));
-$('#cp').onclick = () => setCount('cons', Math.min(60, $('#cons').children.length + 1));
+$('#ccount').onchange = (e) => setCount('cons', Math.max(0, Math.min(MAX.cons, +e.target.value || 0)));
+$('#cp').onclick = () => setCount('cons', Math.min(MAX.cons, $('#cons').children.length + 1));
 $('#cm').onclick = () => setCount('cons', Math.max(0, $('#cons').children.length - 1));
 
 // Remove a card (x button) or collapse / expand it (click on the header).
+// Only repeater cards (items, marks, containers) are handled here; Notify 2 has its own handler.
 document.addEventListener('click', (e) => {
   const card = e.target.closest('.rc');
-  if (!card) return;
+  if (!card || !card.dataset.k) return;
   const kind = card.dataset.k;
 
   if (e.target.classList.contains('x')) {
-    e.stopPropagation();
     const box = card.parentNode;
     if (kind !== 'cons' && box.children.length < 2) return; // keep at least one
     card.remove();
@@ -511,42 +516,28 @@ document.addEventListener('click', (e) => {
    6. Line counters (limit = "maxLines,maxCharsPerLine")
    ========================================================================== */
 
-
+// Long lines are wrapped at maxChars and extra lines are cut off at maxLines.
 function enforceLineLimits(textarea) {
+  const [maxLines, maxChars] = textarea.dataset.lim.split(',').map(Number);
+  const wrapped = [];
 
-  const [maxLines, maxChars] =
-    textarea.dataset.lim.split(',').map(Number);
-
-  let text = textarea.value.replace(/\r/g, '');
-
-  let result = [];
-  let lines = text.split('\n');
-
-  lines.forEach(line => {
-
+  textarea.value.replace(/\r/g, '').split('\n').forEach((line) => {
     while (line.length > maxChars) {
-
-      result.push(
-        line.substring(0, maxChars)
-      );
-
-      line =
-        line.substring(maxChars);
-
+      wrapped.push(line.slice(0, maxChars));
+      line = line.slice(maxChars);
     }
-
-    result.push(line);
-
+    wrapped.push(line);
   });
 
-  result = result.slice(0, maxLines);
+  const next = wrapped.slice(0, maxLines).join('\n');
+  if (next === textarea.value) return;                 // nothing to change: leave the cursor alone
 
-  textarea.value =
-    result.join('\n');
-
+  const caret = textarea.selectionStart;
+  const atEnd = caret >= textarea.value.length;
+  textarea.value = next;
+  const pos = atEnd ? next.length : Math.min(caret, next.length);
+  textarea.setSelectionRange(pos, pos);
 }
-
-
 
 function updateCounter(textarea) {
   const [maxLines, maxChars] = textarea.dataset.lim.split(',').map(Number);
@@ -618,9 +609,10 @@ const FILL = {
 };
 
 const dropdown = $('#acd');
-let activeInput = null;   // input that currently shows the dropdown
-let hits = [];            // rows currently listed
-let highlighted = -1;     // keyboard-selected row
+let activeInput = null;       // input that currently shows the dropdown
+let hits = [];                // rows currently listed
+let highlighted = -1;         // keyboard-selected row
+let suppressDropdown = false; // true while a choice is being applied (so the list does not reopen)
 
 function showDropdown(input) {
   activeInput = input;
@@ -658,7 +650,11 @@ function showDropdown(input) {
 function choose(k) {
   FILL[activeInput.dataset.ac](hits[k]);
   dropdown.style.display = 'none';
+
+  suppressDropdown = true;
   activeInput.dispatchEvent(new Event('input', { bubbles: true }));
+  suppressDropdown = false;
+
   calc();
   saveSoon();
 }
@@ -696,14 +692,14 @@ addEventListener('scroll', () => { dropdown.style.display = 'none'; }, { passive
 // One listener for every typed character in the form.
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el.classList.contains('ac')) showDropdown(el);
+
+  if (el.dataset.f === 'spx') el.value = formatSpx(el.value);       // SPX-12-05
+  if (el.classList.contains('ac') && !suppressDropdown) showDropdown(el);
   if (el.dataset.lim) {
+    enforceLineLimits(el);
+    updateCounter(el);
+  }
 
-  enforceLineLimits(el);
-
-  updateCounter(el);
-
-}
   el.classList.remove('bad');
   const card = el.closest('.rc');
   if (card) updateCardSummary(card);
@@ -724,6 +720,7 @@ document.addEventListener('input', (e) => {
    number of containers) the totals are copied into:
      - SO description, Item 1
      - Payments
+   Only containers WITH a Container no. are counted (the others are skipped).
    Weight, M3, unit code and unit type are disabled there: they are only filled
    from the containers. No. units stays editable and is refreshed the same way.
    HS codes are never filled automatically.
@@ -732,9 +729,7 @@ document.addEventListener('input', (e) => {
    the unit type and unit code of Item 1 and Payments become PACKAGES.
    ========================================================================== */
 
-// syncFromContainers = true only when the container data changed.
-
-// Helper: returns only container cards (or row objects) that have a non-empty container no.
+// Container cards that have a Container no.
 function getActiveContainerCards() {
   return $$('#cons .rc').filter((card) => {
     const noInput = $('[data-f="no"]', card);
@@ -742,30 +737,28 @@ function getActiveContainerCards() {
   });
 }
 
+// Container cards with data typed in but no Container no. (they are skipped)
 function getIncompleteContainerCards() {
   const userFields = ['seal', 'units', 'wt', 'm3', 'tare'];
   return $$('#cons .rc')
-    .map((card, idx) => {
+    .map((card, index) => {
       const noVal = ($('[data-f="no"]', card)?.value || '').trim();
-      const hasUserData = userFields.some((k) => {
-        const v = ($('[data-f="' + k + '"]', card)?.value || '').trim();
-        return v !== '';
-      });
-      return !noVal && hasUserData ? { index: idx, card } : null;
+      const hasUserData = userFields.some((k) => ($(`[data-f="${k}"]`, card)?.value || '').trim() !== '');
+      return !noVal && hasUserData ? { index, card } : null;
     })
     .filter(Boolean);
 }
 
+// "UNITS" becomes "UNIT" when the total is exactly 1.
+function formatUnitType(unitType, unitsValue) {
+  const n = parseFloat(unitsValue);
+  if (/^UNITS?$/i.test(String(unitType || '').trim())) return n === 1 ? 'UNIT' : 'UNITS';
+  return unitType || '';
+}
+
+// syncFromContainers = true only when the container data changed.
 function calc(syncFromContainers = false) {
   if (!syncFromContainers) return;
-
-  const formatUnitType = (ut, unitsVal) => {
-    const n = parseFloat(unitsVal);
-    if (/^UNITS?$/i.test(String(ut || '').trim())) {
-      return n === 1 ? 'UNIT' : 'UNITS';
-    }
-    return ut || '';
-  };
 
   const items = $$('#items .rc');
   const containers = getActiveContainerCards();
@@ -779,25 +772,21 @@ function calc(syncFromContainers = false) {
   const round = (n) => (n ? +n.toFixed(3) : '');
   const round3Str = (n) => (n ? n.toFixed(3) : '');
 
-  // Package rule
   const packageCard = containers.find((c) => /PACKAGE/i.test(text(c, 'ut')));
-
-  const totalUnitsNum = sum('units');
-  const resolvedUt = packageCard ? 'PACKAGES' : first('ut');
+  const totalUnits = sum('units');
+  const resolvedType = packageCard ? 'PACKAGES' : first('ut');
 
   const total = {
-    units: round(totalUnitsNum),
+    units: round(totalUnits),
     wt: round(sum('wt')),
     m3: round3Str(sum('m3')),
-    ut: formatUnitType(resolvedUt, totalUnitsNum),
+    ut: formatUnitType(resolvedType, totalUnits),
     uc: packageCard ? (text(packageCard, 'uc') || UNIT_CODES.PACKAGES) : first('uc'),
   };
 
   // SO description, Item 1
   if (items[0]) {
-    ['wt', 'm3', 'uc', 'ut'].forEach((key) => {
-      $(`[data-f="${key}"]`, items[0]).value = total[key];
-    });
+    ['wt', 'm3', 'uc', 'ut'].forEach((key) => { $(`[data-f="${key}"]`, items[0]).value = total[key]; });
     if (total.units !== '') $('[data-f="units"]', items[0]).value = total.units;
   }
 
@@ -835,23 +824,21 @@ function collect() {
 
 function apply(data) {
   data = data || { s: {}, items: [{}], marks: [{}], cons: [] };
+  const saved = data.s || {};
 
-  $$('[data-f]:not([data-r])').forEach((el) => {
-    const saved = data.s && data.s[el.dataset.f];
-    el.value = el.dataset.f === 'reg' ? '8' : (saved != null ? saved : (DEFAULTS[el.dataset.f] ?? ''));
-    el.classList.remove('bad');
-  });
-
-  const savedNt2N = data.s && data.s.nt2N ? data.s.nt2N : '';
-  const savedNt2A = data.s && data.s.nt2A ? data.s.nt2A : '';
-
-  if (savedNt2N || savedNt2A) {
-    addNotify2({ nt2N: savedNt2N, nt2A: savedNt2A });
-  } else {
-    const existingBox = $('#notify2Box');
-    if (existingBox) existingBox.remove();
+  // Notify 2 box first, so its fields are part of the static fields below
+  if (saved.nt2N || saved.nt2A) {
+    addNotify2({ nt2N: saved.nt2N || '', nt2A: saved.nt2A || '' });
+  } else if (hasNotify2()) {
+    $('#notify2Box').remove();
     syncNotify2Button();
   }
+
+  $$('[data-f]:not([data-r])').forEach((el) => {
+    const value = saved[el.dataset.f];
+    el.value = value != null ? value : (DEFAULTS[el.dataset.f] ?? '');
+    el.classList.remove('bad');
+  });
 
   ['items', 'marks', 'cons'].forEach((kind) => {
     $('#' + kind).innerHTML = '';
@@ -908,7 +895,7 @@ function showDrafts() {
     row.className = 'dr';
     row.innerHTML = '<div><b></b><small></small></div>';
     row.querySelector('b').textContent =
-      [s.carrierCode, s.vessel, s.voy, s.booking].filter(Boolean).join(' | ') || 'Untitled draft';
+      [s.spx, s.carrierCode, s.vessel, s.voy, s.booking].filter(Boolean).join(' | ') || 'Untitled draft';
     row.querySelector('small').textContent =
       new Date(draft.ts).toLocaleString() + ' | ' + draft.data.cons.length + ' container(s)';
 
@@ -977,17 +964,19 @@ function toast(message) {
   const el = $('#toast');
   el.textContent = message;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2200);
+  setTimeout(() => el.classList.remove('show'), 2600);
 }
 
 
 /* ==========================================================================
    12. Validation
    An issue is { e: 1 (error) | 0 (warning), m: message, el: field to jump to }
+   Errors block Process. Warnings do not.
    ========================================================================== */
 
 // Required fields. Each entry: [field key, label].
 const REQUIRED_STATIC = [
+  ['spx', 'SPX no.'],
   ['carrier', 'Carrier'], ['carrierCode', 'Carrier code'], ['booking', 'Booking no.'],
   ['shN', 'Shipper name'], ['coN', 'Consignee name'], ['ntN', 'Notify name'],
   ['vessel', 'Vessel'], ['vesselCode', 'Vessel code'], ['voy', 'Voyage'],
@@ -998,7 +987,7 @@ const REQUIRED_STATIC = [
   ['cQty', 'Container qty'], ['preC', 'Prepaid code'], ['blC', 'B/L issue code'], ['payC', 'Payment code'],
 ];
 
-// Required in every container card. Each entry: [field key, label].
+// Required in every container that has a Container no. Each entry: [field key, label].
 const REQUIRED_CONTAINER = [
   ['no', 'Container no.'], ['seal', 'Seal no.'], ['size', 'Size'], ['type', 'Type'],
   ['units', 'No. units'], ['uc', 'Unit code'], ['ctc', 'Cargo type code'],
@@ -1006,6 +995,9 @@ const REQUIRED_CONTAINER = [
 ];
 
 function check() {
+  // Make sure every multi-line box respects its line / character limit (drafts, paste)
+  $$('#main textarea[data-lim]').forEach((ta) => { enforceLineLimits(ta); updateCounter(ta); });
+
   const data = collect();
   const issues = [];
   const addError = (message, el) => issues.push({ e: 1, m: message, el });
@@ -1014,18 +1006,16 @@ function check() {
 
   // Header, routing and payment fields
   REQUIRED_STATIC.forEach(([key, label]) => {
-    if (!data.s[key].trim()) addError(label + ' is required', stat(key));
+    if (!(data.s[key] || '').trim()) addError(label + ' is required', stat(key));
   });
+
+  // SPX no. format
+  if (data.s.spx && !SPX_PATTERN.test(data.s.spx)) addError('SPX no. must look like SPX-12-05', stat('spx'));
 
   // Port codes must be 5 characters when filled
   ['por', 'pol', 'pod', 'del', 'fd'].forEach((key) => {
     const code = data.s[key + 'C'];
     if (code && code.length !== 5) addError(key.toUpperCase() + ' code must be 5 characters', stat(key + 'C'));
-  });
-
-  // Text boxes over their line / character limit
-  $$('textarea').forEach((t) => {
-    if (t.classList.contains('bad')) addError('Line or character limit exceeded', t);
   });
 
   // SO description: every item needs a description and units.
@@ -1045,42 +1035,28 @@ function check() {
     if (empty(el)) addError(`Mark ${i + 1}: is required`, el);
   });
 
-  // Containers
+  // Containers: only cards with a Container no. are used; the others are skipped
   const cards = $$('#cons .rc');
-  if (!cards.length) addError('Enter at least one container', $('#ccount'));
+  const active = getActiveContainerCards();
+  if (!active.length) addError('Enter at least one container with a Container no.', $('#ccount'));
 
-  const seen = {};
-  cards.forEach((card, i) => {
+  getIncompleteContainerCards().forEach(({ index, card }) => {
+    addWarning(`Container ${index + 1} has no Container no. and will be skipped`, $('[data-f="no"]', card));
+  });
+
+  active.forEach((card) => {
+    const n = cards.indexOf(card) + 1;
     REQUIRED_CONTAINER.forEach(([key, label]) => {
       const el = $(`[data-f="${key}"]`, card);
-      if (empty(el)) addError(`Container ${i + 1}: ${label} is required`, el);
+      if (empty(el)) addError(`Container ${n}: ${label} is required`, el);
     });
   });
 
   issues.forEach((x) => { if (x.e && x.el) x.el.classList.add('bad'); });
-
-  // Re-apply line/character limits to any textarea (e.g., from drafts or paste)
-  $$('#main textarea[data-lim]').forEach((ta) => {
-    enforceLineLimits(ta);
-    updateCounter(ta);
-  });
-
-  $$('#main textarea[data-lim]').forEach((ta) => {
-    if (ta.classList.contains('bad')) {
-      const label = ta.closest('.f')?.querySelector('span')?.textContent || ta.dataset.f;
-      addError(`${label}: line or character limit exceeded`, ta);
-    }
-  });
-
-  // ... rest of your existing REQUIRED_STATIC and container checks,
-  // WITHOUT the ABCU1234567 format warning ...
-
-  
   return issues;
 }
 
-// proceed = true adds a "Generate anyway" button (used by Process).
-function showIssues(issues, proceed) {
+function showIssues(issues) {
   const wrap = document.createElement('div');
   if (!issues.length) wrap.innerHTML = '<p>Everything looks good.</p>';
 
@@ -1099,80 +1075,19 @@ function showIssues(issues, proceed) {
 
   const errors = issues.filter((x) => x.e).length;
   const warnings = issues.length - errors;
-  const buttons = [['Close', closeModal]];
-  if (proceed) buttons.unshift(['Generate anyway', () => { closeModal(); showOutput(); }, 'pri']);
-
-  openModal(issues.length ? `${errors} error(s), ${warnings} warning(s)` : 'Validation passed', wrap, buttons);
+  openModal(issues.length ? `${errors} error(s), ${warnings} warning(s)` : 'Validation passed', wrap, [['Close', closeModal]]);
 }
 
 $('#bVal').onclick = () => showIssues(check());
-// Process: if any required input is empty (or invalid) the user is notified and
-// nothing is generated. Warnings alone do not block.
-$('#bPro').onclick = async () => {
-  const issues = check();
 
-  if (issues.some((x) => x.e)) {
-    showIssues(issues);
-    return;
-  }
 
-  try {
-    await sendToBackend();
-    toast('TXT generated successfully');
-  } catch (err) {
-    console.error(err);
-    toast(err.message || 'Failed to generate TXT');
-  }
-};
+/* ==========================================================================
+   13. Process
+   Check the form, send it to the backend (/generate-dr) and download the
+   TXT and PDF files that come back.
+   ========================================================================== */
 
-function getFilenameFromDisposition(headerValue) {
-  if (!headerValue) return null;
-  const match = headerValue.match(/filename\*?=(?:UTF-8''|")?([^";\r\n]+)/i);
-  return match ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : null;
-}
-
-// async function sendToBackend() {
-//   const data = collect();
-
-//   const response = await fetch('/generate-dr', {
-//     method: 'POST',
-//     headers: {
-//       'Content-Type': 'application/json',
-//     },
-//     body: JSON.stringify(data),
-//   });
-
-//   const contentType = (response.headers.get('content-type') || '').toLowerCase();
-
-//   if (!response.ok || contentType.includes('application/json')) {
-//     const errText = await response.text();
-//     let message = `Request failed (${response.status})`;
-//     try {
-//       const parsed = JSON.parse(errText);
-//       if (parsed && parsed.error) message = parsed.error;
-//     } catch {
-//       if (errText) message = `${message}: ${errText}`;
-//     }
-//     throw new Error(message);
-//   }
-
-//   // Read raw bytes so latin1 / iso-8859-1 bytes from the server stay intact
-//   const rawBuffer = await response.arrayBuffer();
-//   const filename =
-//     getFilenameFromDisposition(response.headers.get('content-disposition')) ||
-//     `DR_${Date.now()}.txt`;
-
-//   const blob = new Blob([rawBuffer], { type: 'text/plain;charset=iso-8859-1' });
-//   const url = URL.createObjectURL(blob);
-//   const a = document.createElement('a');
-//   a.href = url;
-//   a.download = filename;
-//   document.body.appendChild(a);
-//   a.click();
-//   a.remove();
-//   setTimeout(() => URL.revokeObjectURL(url), 1000);
-// }
-function triggerFileDownload(blob, filename) {
+function downloadFile(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -1183,384 +1098,82 @@ function triggerFileDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function base64ToPdfBlob(base64Str) {
-  const cleanBase64 = String(base64Str).replace(/\s+/g, '');
-  const binary = atob(cleanBase64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
+function base64ToPdfBlob(base64) {
+  const binary = atob(String(base64).replace(/\s+/g, ''));
+  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
   return new Blob([bytes], { type: 'application/pdf' });
 }
 
-// async function sendToBackend() {
-//   // 1. Warn if user typed details in a container card without a Container no.
-//   const incomplete = getIncompleteContainerCards();
-//   if (incomplete.length > 0) {
-//     const rowLabels = incomplete.map((item) => `Container #${item.index + 1}`).join(', ');
-//     if (typeof toast === 'function') {
-//       toast(`Skipped ${rowLabels} (missing Container no.)`);
-//     }
-//   }
-
-//   // 2. Collect form data and disregard any container missing `no` (all fields dropped)
-//   const rawData = collect();
-//   const data = {
-//     ...rawData,
-//     cons: (rawData.cons || []).filter((c) => c && String(c.no ?? '').trim() !== ''),
-//   };
-
-//   // 3. Send payload to backend
-//   const response = await fetch('/generate-dr', {
-//     method: 'POST',
-//     headers: {
-//       'Content-Type': 'application/json',
-//     },
-//     body: JSON.stringify(data),
-//   });
-
-//   const contentType = (response.headers.get('content-type') || '').toLowerCase();
-
-//   if (!response.ok) {
-//     const errText = await response.text();
-//     let message = `Request failed (${response.status})`;
-//     try {
-//       const parsed = JSON.parse(errText);
-//       if (parsed && parsed.error) message = parsed.error;
-//     } catch {
-//       if (errText) message = `${message}: ${errText}`;
-//     }
-//     throw new Error(message);
-//   }
-
-//   // 4. Handle dual-file JSON response ({ txtFileName, txtContent, pdfFileName, pdfBase64 })
-//   if (contentType.includes('application/json')) {
-//     const result = await response.json();
-//     if (result && result.error) {
-//       throw new Error(result.error);
-//     }
-
-//     const fallbackTag = (data.s?.booking || Date.now()).toString().replace(/[^\w.-]/g, '_');
-
-//     if (typeof result.txtContent === 'string') {
-//       const txtBlob = new Blob([result.txtContent], {
-//         type: 'text/plain;charset=iso-8859-1',
-//       });
-//       triggerFileDownload(txtBlob, result.txtFileName || `DR_${fallbackTag}.txt`);
-//     }
-
-//     if (result.pdfBase64) {
-//       const pdfBlob = base64ToPdfBlob(result.pdfBase64);
-//       setTimeout(() => {
-//         triggerFileDownload(pdfBlob, result.pdfFileName || `DR_${fallbackTag}.pdf`);
-//       }, 250);
-//     }
-
-//     if (typeof toast === 'function') {
-//       toast('DR text and PDF files downloaded');
-//     }
-//     return result;
-//   }
-
-//   // 5. Fallback if /generate-dr ever returns a single direct file attachment
-//   const blob = await response.blob();
-//   const disposition = response.headers.get('content-disposition') || '';
-//   const match = disposition.match(/filename="?([^"]+)"?/i);
-//   const fallbackTag = (data.s?.booking || Date.now()).toString().replace(/[^\w.-]/g, '_');
-//   const filename =
-//     (match && match[1]) ||
-//     `DR_${fallbackTag}.${contentType.includes('pdf') ? 'pdf' : 'txt'}`;
-//   triggerFileDownload(blob, filename);
-// }
-
+// Expected response: { txtFileName, txtContent, pdfFileName, pdfBase64 }
 async function sendToBackend() {
-  // Find the Process button (supports ID, data attribute, or matching button text)
-  const processBtn =
-    document.getElementById("processBtn") ||
-    document.querySelector("[data-action='process']") ||
-    Array.from(document.querySelectorAll("button")).find(
-      (el) => el.textContent && el.textContent.trim().toLowerCase() === "process"
-    );
-
-  const originalText = processBtn ? processBtn.textContent : "";
-  const wasDisabled = processBtn ? processBtn.disabled : false;
-
-  if (processBtn) {
-    processBtn.disabled = true;
-    processBtn.textContent = "Processing...";
-  }
+  const button = $('#bPro');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Processing...';
 
   try {
-    // 1. Warn if user typed details in a container card without a Container no.
-    const incomplete = getIncompleteContainerCards();
-    if (incomplete.length > 0) {
-      const rowLabels = incomplete.map((item) => `Container #${item.index + 1}`).join(", ");
-      if (typeof toast === "function") {
-        toast(`Skipped ${rowLabels} (missing Container no.)`);
-      }
+    const skipped = getIncompleteContainerCards();
+    if (skipped.length) {
+      toast(`Skipped ${skipped.map((x) => '#' + (x.index + 1)).join(', ')} (missing Container no.)`);
     }
 
-    // 2. Collect form data and disregard any container missing `no` (all fields dropped)
-    const rawData = collect();
-    const data = {
-      ...rawData,
-      cons: (rawData.cons || []).filter((c) => c && String(c.no ?? "").trim() !== ""),
-    };
+    // Containers without a Container no. are not sent
+    const raw = collect();
+    const data = { ...raw, cons: raw.cons.filter((c) => String(c.no ?? '').trim() !== '') };
 
-    // 3. Send payload to backend
-    const response = await fetch("/generate-dr", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+    const response = await fetch('/generate-dr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
 
-    const contentType = (response.headers.get("content-type") || "").toLowerCase();
-
     if (!response.ok) {
-      const errText = await response.text();
+      const text = await response.text();
       let message = `Request failed (${response.status})`;
-      try {
-        const parsed = JSON.parse(errText);
-        if (parsed && parsed.error) message = parsed.error;
-      } catch {
-        if (errText) message = `${message}: ${errText}`;
-      }
+      try { message = JSON.parse(text).error || message; } catch { if (text) message += `: ${text}`; }
       throw new Error(message);
     }
 
-    // 4. Handle dual-file JSON response ({ txtFileName, txtContent, pdfFileName, pdfBase64 })
-    if (contentType.includes("application/json")) {
-      const result = await response.json();
-      if (result && result.error) {
-        throw new Error(result.error);
-      }
+    const result = await response.json();
+    if (result.error) throw new Error(result.error);
 
-      const fallbackTag = (data.s?.booking || Date.now()).toString().replace(/[^\w.-]/g, "_");
+    const spxTag = String(
+      (typeof formatSpx === 'function' ? formatSpx(data.s?.spx || '') : '') ||
+      data.s?.spx ||
+      'SPX-00-00'
+    )
+      .trim()
+      .toUpperCase()
+      .replace(/[^\w.-]/g, '_') || 'SPX-00-00';
 
-      if (typeof result.txtContent === "string") {
-        const txtBlob = new Blob([result.txtContent], {
-          type: "text/plain;charset=iso-8859-1",
-        });
-        triggerFileDownload(txtBlob, result.txtFileName || `DR_${fallbackTag}.txt`);
-      }
-
-      if (result.pdfBase64) {
-        const pdfBlob = base64ToPdfBlob(result.pdfBase64);
-        setTimeout(() => {
-          triggerFileDownload(pdfBlob, result.pdfFileName || `DR_${fallbackTag}.pdf`);
-        }, 250);
-      }
-
-      if (typeof toast === "function") {
-        toast("DR text and PDF files downloaded");
-      }
-      return result;
+    if (typeof result.txtContent === 'string') {
+      downloadFile(new Blob([result.txtContent], { type: 'text/plain' }), result.txtFileName || `${spxTag}.txt`);
     }
-
-    // 5. Fallback if /generate-dr ever returns a single direct file attachment
-    const blob = await response.blob();
-    const disposition = response.headers.get("content-disposition") || "";
-    const match = disposition.match(/filename="?([^"]+)"?/i);
-    const fallbackTag = (data.s?.booking || Date.now()).toString().replace(/[^\w.-]/g, "_");
-    const filename =
-      (match && match[1]) ||
-      `DR_${fallbackTag}.${contentType.includes("pdf") ? "pdf" : "txt"}`;
-    triggerFileDownload(blob, filename);
+    if (result.pdfBase64) {
+      setTimeout(() => downloadFile(base64ToPdfBlob(result.pdfBase64), result.pdfFileName || `${spxTag}.pdf`), 250);
+    }
+    toast('DR text and PDF downloaded');
+    return result;
   } finally {
-    if (processBtn) {
-      processBtn.disabled = wasDisabled;
-      processBtn.textContent = originalText || "Process";
-    }
+    button.disabled = false;
+    button.textContent = label;
   }
 }
 
-function check() {
-  // Re-apply line/character limits to any textarea (e.g., from drafts or paste)
-  $$('#main textarea[data-lim]').forEach((ta) => {
-    enforceLineLimits(ta);
-    updateCounter(ta);
-  });
-
-  const data = collect();
-  const issues = [];
-  const addError = (message, el) => issues.push({ e: 1, m: message, el });
-  const addWarning = (message, el) => issues.push({ e: 0, m: message, el });
-
-  $$('#main textarea[data-lim]').forEach((ta) => {
-    if (ta.classList.contains('bad')) {
-      const label = ta.closest('.f')?.querySelector('span')?.textContent || ta.dataset.f;
-      addError(`${label}: line or character limit exceeded`, ta);
-    }
-  });
-
-  // ... rest of your existing REQUIRED_STATIC and container checks,
-  // WITHOUT the ABCU1234567 format warning ...
-
-  return issues;
-}
-
-/* ==========================================================================
-   13. Output (Process)
-   buildText() creates a PLACEHOLDER layout (KEY   value). Replace it with the
-   exact NACCS record format when it is known.
-   ========================================================================== */
-   /* ==========================================================================
-13. Output (Process)
-   ========================================================================== */
-
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function handleGenerateDrFiles(endpoint = '/generate-dr-files') {
-  const incomplete = getIncompleteContainerCards();
-  if (incomplete.length > 0) {
-    const nums = incomplete.map((x) => `#${x.index + 1}`).join(', ');
-    if (typeof toast === 'function') {
-      toast(`Container ${nums} excluded (missing Container no.)`);
-    }
+// Errors (empty required inputs...) block Process. Warnings do not.
+$('#bPro').onclick = async () => {
+  const issues = check();
+  if (issues.some((x) => x.e)) {
+    showIssues(issues);
+    return;
   }
-
-  const rawPayload = collect();
-  const payload = {
-    ...rawPayload,
-    cons: (rawPayload.cons || []).filter((c) => String(c.no ?? '').trim() !== ''),
-  };
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Request failed (${res.status})`);
+  try {
+    await sendToBackend();
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'Failed to generate the files');
   }
-
-  const data = await res.json();
-
-  if (data.txtContent != null) {
-    const txtBlob = new Blob([data.txtContent], {
-      type: 'text/plain;charset=iso-8859-1',
-    });
-    downloadBlob(txtBlob, data.txtFileName || `DR_${data.bookingTag || Date.now()}.txt`);
-  }
-
-  if (data.pdfBase64) {
-    const pdfBytes = Uint8Array.from(atob(data.pdfBase64), (ch) => ch.charCodeAt(0));
-    const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
-    setTimeout(() => {
-      downloadBlob(pdfBlob, data.pdfFileName || `DR_${data.bookingTag || Date.now()}.pdf`);
-    }, 250);
-  }
-}
-
-function buildText(asciiOnly) {
-  const data = collect();
-  const s = data.s;
-  const lines = [];
-  const add = (key, value) => lines.push(key.padEnd(14) + (value || '').replace(/\n/g, ' / '));
-
-  lines.push('*** SMART DOCK RECEIPT (placeholder layout) ***');
-
-  // Booking
-  ['reg', 'carrier', 'carrierCode', 'booking', 'page', 'poff', 'cyNotify', 'n1', 'n2', 'n3',
-   'fwd', 'blPcs', 'waybill', 'fag', 'attach'].forEach((k) => add(k.toUpperCase(), s[k]));
-
-  // Parties
-  [['SHIPPER', 'sh'], ['CONSIGNEE', 'co'], ['NOTIFY', 'nt']].forEach(([label, k]) => {
-    add(label + ' NAME', s[k + 'N']);
-    add(label + ' ADDR', s[k + 'A']);
-  });
-
-  // Vessel and routing
-  add('VESSEL', s.vessel);
-  add('VESSEL CODE', s.vesselCode);
-  add('VOYAGE', s.voy);
-  [['POR', 'por'], ['POL', 'pol'], ['POD', 'pod'], ['DELIVERY', 'del'], ['FD', 'fd']].forEach(([label, k]) => {
-    add(label + ' CODE', s[k + 'C']);
-    add(label + ' NAME', s[k + 'N']);
-  });
-  add('POR CY/CFS', s.porX);
-  add('DEL CY/CFS', s.delX);
-
-  // Items
-  data.items.forEach((row, i) => {
-    lines.push('--- ITEM ' + (i + 1));
-    ['desc', 'hs', 'units', 'uc', 'ut', 'wt', 'm3'].forEach((k) => add(k.toUpperCase(), row[k]));
-  });
-
-  // Payments and marks
-  lines.push('--- PAYMENTS');
-  ['tUnits', 'tWeight', 'tM3', 'pUc', 'pUt', 'tHs', 'cQty', 'cWords', 'preL', 'preC', 'payC', 'blL', 'blC']
-    .forEach((k) => add(k.toUpperCase(), s[k]));
-  data.marks.forEach((row, i) => add('MARK ' + (i + 1), row.mk));
-
-  // Containers
-  data.cons.forEach((row, i) => {
-    lines.push('--- CONTAINER ' + (i + 1));
-    ['no', 'seal', 'size', 'type', 'units', 'uc', 'ctc', 'ut', 'wt', 'm3', 'tare']
-      .forEach((k) => add(k.toUpperCase(), row[k]));
-  });
-
-  // Contact and remarks
-  lines.push('---');
-  ['fax1', 'fax2', 'fax3', 'mail', 'rem'].forEach((k) => add(k.toUpperCase(), s[k]));
-
-  const text = lines.join('\n');
-  // ASCII mode: uppercase and remove every non-ASCII character
-  return asciiOnly ? text.toUpperCase().replace(/[^\x20-\x7E\n]/g, '') : text;
-}
-
-// Save the text as a .txt file (works in a normal browser).
-function downloadText(text) {
-  const s = collect().s;
-  const name = (s.booking || s.reg || 'DRAFT').replace(/\W/g, '');
-  const filename = `DR_${name}_${new Date().toISOString().slice(0, 10)}.txt`;
-
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
-function showOutput() {
-  let asciiOnly = true;
-  const wrap = document.createElement('div');
-  const pre = document.createElement('pre');
-
-  const option = document.createElement('label');
-  option.className = 'chip';
-  option.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:10px;color:var(--ink-secondary)';
-  option.innerHTML = '<input type="checkbox" checked style="width:auto"> ASCII mode (uppercase, remove non-ASCII characters)';
-
-  const refresh = () => { pre.textContent = buildText(asciiOnly); };
-  option.firstChild.onchange = (e) => { asciiOnly = e.target.checked; refresh(); };
-  refresh();
-  wrap.append(option, pre);
-
-  openModal('Output preview', wrap, [
-    ['Copy', () => {
-      navigator.clipboard.writeText(pre.textContent)
-        .then(() => toast('Copied'), () => toast('Copy blocked, select the text manually'));
-    }],
-    ['Save as text', () => downloadText(pre.textContent), 'pri'],
-    ['Close', closeModal],
-  ]);
-}
+};
 
 
 /* ==========================================================================
@@ -1570,4 +1183,3 @@ function showOutput() {
 const last = store.get('dr_cur');
 apply(last || null);
 if (last) toast('Restored your last session');
-

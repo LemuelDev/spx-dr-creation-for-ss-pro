@@ -56,31 +56,26 @@ const templatePath =
 const drService = new DockReceiptTxtService(templatePath);
 const pdfGenerator = new PdfGeneratorService(templatePath);
 
-// app.post("/generate-dr", (req, res) => {
-//   try {
-//     const drPayload = mapFrontendToDR(req.body);
-//     const txt = drService.generateTxt(drPayload, { clearWhenEmpty: true });
-
-//     const bookingTag = (req.body?.s?.booking || Date.now()).toString().replace(/[^\w.-]/g, "_");
-//     res.setHeader("Content-Type", "text/plain; charset=iso-8859-1");
-//     res.setHeader(
-//       "Content-Disposition",
-//       `attachment; filename="DR_${bookingTag}.txt"`
-//     );
-//     return res.send(Buffer.from(txt, "latin1"));
-//   } catch (e) {
-//     console.error(e);
-//     return res.status(500).json({ error: e.message });
-//   }
-// });
 
 app.post("/generate-dr", async (req, res) => {
   try {
+    const rawSpx = String(req.body?.s?.spx ?? "").trim();
     const rawPayload = mapFrontendToDR(req.body);
+    console.log("[Backend /generate-dr] req.body.s?.spx:", req.body?.s?.spx);
 
     // Enforce containerNo rule on backend as well (ignore any container missing containerNo)
     const drPayload = {
       ...rawPayload,
+      spx: rawSpx || rawPayload?.topBooking?.spx || rawPayload?.s?.spx || "",
+      s: {
+        ...(rawPayload?.s || {}),
+        ...(req.body?.s || {}),
+        spx: rawSpx || rawPayload?.s?.spx || "",
+      },
+      topBooking: {
+        ...(rawPayload?.topBooking || {}),
+        spx: rawSpx || rawPayload?.topBooking?.spx || "",
+      },
       containers: Array.isArray(rawPayload.containers)
         ? rawPayload.containers.filter(
             (c) => c && typeof c === "object" && String(c.containerNo ?? "").trim() !== ""
@@ -92,6 +87,11 @@ app.post("/generate-dr", async (req, res) => {
       .toString()
       .replace(/[^\w.-]/g, "_");
 
+    const spxRaw = String(req.body?.s?.spx || drPayload?.topBooking?.spx || "SPX-00-00")
+      .trim()
+      .toUpperCase();
+    const spxFileTag = (spxRaw || "SPX-00-00").replace(/[^\w.-]/g, "_");
+
     // 1. Generate 1,500-line TXT in memory
     const txt = drService.generateTxt(drPayload, { clearWhenEmpty: true });
 
@@ -99,10 +99,11 @@ app.post("/generate-dr", async (req, res) => {
     const pdfBuffer = await pdfGenerator.generatePdfBuffer(drPayload);
 
     return res.status(200).json({
+      spx: spxRaw,
       bookingTag,
-      txtFileName: `DR_${bookingTag}.txt`,
+      txtFileName: `${spxFileTag}.txt`,
       txtContent: txt,
-      pdfFileName: `DR_${bookingTag}.pdf`,
+      pdfFileName: `${spxFileTag}.pdf`,
       pdfBase64: pdfBuffer.toString("base64"),
     });
   } catch (err) {
