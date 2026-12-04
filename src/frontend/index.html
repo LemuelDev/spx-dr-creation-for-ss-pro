@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>NACCS - Smart Dock Receipt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
 
   <!-- All styling lives in style.css -->
   <link rel="stylesheet" href="style.css">
@@ -11,9 +14,7 @@
 
 <body>
 
-  <!-- ======================================================================
-       Sticky top bar: title, section links and action buttons
-       ====================================================================== -->
+  <!-- Sticky top bar: title, section links and action buttons -->
   <header>
 
     <!-- Title -->
@@ -32,6 +33,7 @@
     <div class="acts">
       <span class="chip" id="saved"></span>   <!-- "Autosaved 10:42" -->
       <button id="bBack" class="back-btn">← Back</button>
+      <a href="./manage-codes.html" class="back-btn">Manage Codes</a>
       <button id="bDr">Drafts</button>        <!-- draft history -->
       <button id="bClr" class="dng">Clear</button>
       <button id="bVal">Validate</button>
@@ -40,17 +42,8 @@
 
   </header>
 
-
-  <!-- ======================================================================
-       Form sections (Booking, Parties, Routing, Cargo, Payments, Containers,
-       Contact). Built by app.js into this element.
-       ====================================================================== -->
+  <!-- Form sections (built by app.js into this element) -->
   <main id="main"></main>
-
-
-  <!-- ======================================================================
-       Shared UI pieces
-       ====================================================================== -->
 
   <!-- Autocomplete suggestion list (carrier, ports, vessels, locations) -->
   <div id="acd"></div>
@@ -58,22 +51,18 @@
   <!-- Dialog used by Drafts, Clear, Validate and Process -->
   <div class="ov" id="ov">
     <div class="md">
-      <h3 id="mt"></h3>             <!-- title -->
-      <div class="bd" id="mb"></div> <!-- content -->
-      <div class="ft" id="mf"></div> <!-- buttons -->
+      <h3 id="mt"></h3>
+      <div class="bd" id="mb"></div>
+      <div class="ft" id="mf"></div>
     </div>
   </div>
 
   <!-- Short message at the bottom of the screen -->
   <div id="toast"></div>
 
-
-  <!-- ======================================================================
-       Scripts (order matters: data first, then the app)
-       ====================================================================== -->
-  <script src="data.js"></script>   <!-- dropdown lists: edit this file to change codes -->
-  <script src="app.js"></script>    <!-- all behavior -->
+  <!-- Scripts (order matters: data first, then the app) -->
+  <script src="data.js"></script>
+  <script src="app.js"></script>
 
 </body>
-
 </html>
