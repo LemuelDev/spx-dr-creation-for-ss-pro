@@ -246,6 +246,7 @@ button,
   padding: 7px 13px;
   box-shadow: 0 2px 8px rgba(70, 90, 190, 0.06);
   transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+  text-decoration: none;
 }
 
 button:hover,

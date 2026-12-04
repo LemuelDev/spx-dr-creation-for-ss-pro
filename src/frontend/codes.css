@@ -62,10 +62,16 @@ html::before {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -133,7 +139,7 @@ body {
 .navbar-inner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: space-around;
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -172,6 +178,7 @@ body {
    ============================================================ */
 .nav-left {
   display: flex;
+  justify-content: space-around;
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
@@ -471,7 +478,8 @@ select:focus {
 }
 
 .btn-primary:hover {
-  background: var(--grad-hover);
+  background: #fff;
+  color: var(--blue);
   box-shadow: 0 10px 26px rgba(79, 63, 217, 0.45);
 }
 
@@ -480,8 +488,8 @@ select:focus {
 }
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--ink-secondary);
+  background: var(--navy);
+  color: #fff;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 10px 16px;
@@ -494,9 +502,9 @@ select:focus {
 }
 
 .btn-secondary:hover {
-  color: var(--navy);
+  color: var(--blue);
+  background-color: #fff;
   border-color: var(--blue);
-  background: #fff;
   box-shadow: 0 0 0 3px rgba(29, 91, 208, 0.12);
 }
 
@@ -721,4 +729,163 @@ tbody tr.editing-row {
   .pager {
     justify-content: center;
   }
+}
+
+/* ============================================================
+   RORO / CONTAINER Mode Selection Gate
+   ============================================================ */
+.mode-gate {
+  min-height: 100dvh;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 18px;
+}
+
+.mode-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 34px 30px;
+  text-align: center;
+}
+
+.mode-card .card-secondary-eyebrow {
+  justify-content: center;
+}
+
+.mode-header h1 {
+  font-family: var(--display);
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--navy);
+  margin-bottom: 8px;
+}
+
+.mode-header p {
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+}
+
+.mode-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  margin-top: 26px;
+}
+
+.mode-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px 14px;
+  text-decoration: none;
+  text-align: center;
+}
+
+.mode-choice span {
+  font-family: var(--display);
+  font-size: 0.96rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+
+
+@media (max-width: 480px) {
+  .mode-card {
+    padding: 26px 20px;
+  }
+
+  .mode-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mode-navy {
+  background: var(--navy);
+  color: #fff;
+  border-color: var(--navy);
+}
+
+.mode-navy:hover {
+  background: #fff;
+  color: var(--navy);
+  border-color: #183642;
+}
+
+.mode-footer {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.manage-codes-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 12px 16px;
+  text-decoration: none;
+  background: rgba(242, 179, 61, 0.14);
+  border: 1px solid rgba(242, 179, 61, 0.45);
+  color: var(--blue);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+.manage-codes-btn span {
+  font-family: var(--display);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #10262f;
+}
+
+.manage-codes-btn small {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+
+.manage-codes-btn:hover {
+  background: rgba(231, 153, 7, 0.14);
+  border-color: var(--navy);
+  box-shadow: 0 6px 16px rgba(29, 91, 208, 0.14);
+  transform: translateY(-1px);
+}
+
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.btn-delete {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--bad);
+  border: 1px solid rgba(217, 48, 37, 0.28);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-delete:hover {
+  background: var(--bad);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(217, 48, 37, 0.28);
+}
+
+.btn-delete:focus-visible {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
 }

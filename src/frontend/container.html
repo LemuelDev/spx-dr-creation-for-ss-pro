@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dock Receipt - Container</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
+
+  <!-- All styling lives in style.css -->
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <!-- Sticky top bar: title, section links and action buttons -->
+  <header>
+
+    <!-- Title -->
+    <div class="brand">
+      <i>&#9875;</i>
+      <div>
+        NACCS - Smart Dock Receipt
+        <small>Booking &amp; container entry</small>
+      </div>
+    </div>
+
+    <!-- Section links (filled in by app.js) -->
+    <nav id="nav"></nav>
+
+    <!-- Actions -->
+    <div class="acts">
+      <span class="chip" id="saved"></span>   <!-- "Autosaved 10:42" -->
+      <a id="bBack" class="back-btn" href="/">← Back</a>
+      <a href="./manage-codes.html" class="back-btn">Manage Codes</a>
+      <button id="bDr">Drafts</button>        <!-- draft history -->
+      <button id="bClr" class="dng">Clear</button>
+      <!-- <button id="bVal">Validate</button> -->
+      <button id="bPro" class="pri">Process</button>
+    </div>
+
+  </header>
+
+  <!-- Form sections (built by app.js into this element) -->
+  <main id="main"></main>
+
+  <!-- Autocomplete suggestion list (carrier, ports, vessels, locations) -->
+  <div id="acd"></div>
+
+  <!-- Dialog used by Drafts, Clear, Validate and Process -->
+  <div class="ov" id="ov">
+    <div class="md">
+      <h3 id="mt"></h3>
+      <div class="bd" id="mb"></div>
+      <div class="ft" id="mf"></div>
+    </div>
+  </div>
+
+  <!-- Short message at the bottom of the screen -->
+  <div id="toast"></div>
+
+  <!-- Scripts (order matters: data first, then the app) -->
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+
+</body>
+</html>

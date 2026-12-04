@@ -1,68 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>NACCS - Smart Dock Receipt</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ACL PORTAL</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
-
-  <!-- All styling lives in style.css -->
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="codes.css" />
 </head>
-
 <body>
 
-  <!-- Sticky top bar: title, section links and action buttons -->
-  <header>
+ <main class="mode-gate">
+  <section class="card mode-card" aria-labelledby="modeTitle">
+    <div class="card-secondary-eyebrow">Dock Receipt Workflow</div>
 
-    <!-- Title -->
-    <div class="brand">
-      <i>&#9875;</i>
-      <div>
-        NACCS - Smart Dock Receipt
-        <small>Booking &amp; container entry</small>
-      </div>
+    <div class="mode-header">
+      <h1 id="modeTitle">ACL Portal</h1>
+      <p>Start a RORO or CONTAINER receipt, or update master reference codes.</p>
     </div>
 
-    <!-- Section links (filled in by app.js) -->
-    <nav id="nav"></nav>
+    <div class="mode-actions">
+      <a href="./roro.html" class="btn-primary mode-choice">
+        <span>RORO</span>
+      </a>
 
-    <!-- Actions -->
-    <div class="acts">
-      <span class="chip" id="saved"></span>   <!-- "Autosaved 10:42" -->
-      <button id="bBack" class="back-btn">← Back</button>
-      <a href="./manage-codes.html" class="back-btn">Manage Codes</a>
-      <button id="bDr">Drafts</button>        <!-- draft history -->
-      <button id="bClr" class="dng">Clear</button>
-      <button id="bVal">Validate</button>
-      <button id="bPro" class="pri">Process</button>
+      <a href="./container.html" class="btn-secondary mode-choice mode-navy">
+        <span>CONTAINER</span>
+      </a>
     </div>
 
-  </header>
-
-  <!-- Form sections (built by app.js into this element) -->
-  <main id="main"></main>
-
-  <!-- Autocomplete suggestion list (carrier, ports, vessels, locations) -->
-  <div id="acd"></div>
-
-  <!-- Dialog used by Drafts, Clear, Validate and Process -->
-  <div class="ov" id="ov">
-    <div class="md">
-      <h3 id="mt"></h3>
-      <div class="bd" id="mb"></div>
-      <div class="ft" id="mf"></div>
+    <div class="mode-footer">
+      <a href="./manage-codes.html" class="btn-secondary manage-codes-btn">
+        <span>Manage Codes</span>
+        <small>Country, Locode, Payment, Carrier, Vessel &amp; Forwarder</small>
+      </a>
     </div>
-  </div>
-
-  <!-- Short message at the bottom of the screen -->
-  <div id="toast"></div>
-
-  <!-- Scripts (order matters: data first, then the app) -->
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  </section>
+</main>
 
 </body>
 </html>

@@ -229,6 +229,33 @@ function renderCell(field, value) {
   return text;
 }
 
+function deleteRecord(index) {
+  const list = store[activeCategory];
+  const record = list[index];
+  if (!record) return;
+
+  const labelKey = CATEGORIES[activeCategory].labelKey;
+  const displayLabel = record[labelKey] || "this record";
+
+  if (!confirm(`Delete ${activeCategory} "${displayLabel}"?`)) return;
+
+  list.splice(index, 1);
+
+  const editingIdx = Number(editIndexInput.value);
+  if (editingIdx === index) {
+    // Reset form if the user deleted the row currently being edited
+    resetForm();
+  } else if (editingIdx > index) {
+    // Shift editIndex down so updating saves to the right record
+    editIndexInput.value = String(editingIdx - 1);
+    renderTable();
+  } else {
+    renderTable();
+  }
+
+  showToast(`Deleted ${activeCategory}: ${displayLabel}`);
+}
+
 function renderTable() {
   const total = (store[activeCategory] || []).length;
   const filtered = getFilteredRows();
@@ -264,11 +291,16 @@ function renderTable() {
         <tr class="${idx === editingIdx ? "editing-row" : ""}">
           ${fieldsOf().map((f) => `<td>${renderCell(f, item[f.key])}</td>`).join("")}
           <td class="col-action">
-            <button type="button" class="btn-edit" onclick="startEdit(${idx})">Edit</button>
+            <div class="action-group">
+              <button type="button" class="btn-edit" onclick="startEdit(${idx})">Edit</button>
+              <button type="button" class="btn-delete" onclick="deleteRecord(${idx})">Delete</button>
+            </div>
           </td>
         </tr>`)
       .join("");
   }
+
+  
 
   // Pager
   if (filtered.length) {
