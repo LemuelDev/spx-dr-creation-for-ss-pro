@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Container Drafts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
+  <style>
+/* Manage Codes - pastel glass theme (matches style.css)
+   Sky-to-lavender backdrop, soft frosted white cards,
+   blue-to-violet gradient buttons. */
+
+:root {
+  --navy: #10262f;
+  --blue: #1D5BD0;
+  --violet: #4f3fd9;
+  --grad: linear-gradient(90deg, #1D5BD0, #4f3fd9);
+  --grad-hover: linear-gradient(90deg, #1749a8, #4232c2);
+
+  --blue-soft: rgba(29, 91, 208, 0.1);
+  --blue-edge: rgba(29, 91, 208, 0.32);
+
+  /* Glass */
+  --glass-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.5));
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 12px 34px rgba(70, 90, 190, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --blur: blur(18px) saturate(150%);
+
+  /* Text and lines */
+  --ink: #10262f;
+  --ink-secondary: #34505c;
+  --ink-muted: #5f7080;
+  --line: rgba(70, 90, 160, 0.15);
+  --field: rgba(255, 255, 255, 0.92);
+  --field-line: rgba(70, 90, 160, 0.2);
+
+  /* Status */
+  --bad: #d93025;
+  --ok: #137333;
+
+  --display: "Sora", "Segoe UI", Helvetica, Arial, sans-serif;
+  --sans: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+
+  --radius-lg: 22px;
+  --radius-md: 12px;
+
+  color-scheme: light;
+}
+
+/* ============================================================
+   Backdrop: cyan top-left, lavender top-right, pink at the bottom
+   ============================================================ */
+html {
+  background: #e8efff;
+}
+
+html::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 42% at 6% 4%, #b6ebff 0%, rgba(182, 235, 255, 0) 70%),
+    radial-gradient(40% 42% at 94% 10%, #c3b3ff 0%, rgba(195, 179, 255, 0) 70%),
+    radial-gradient(42% 36% at 52% 104%, #f1d3ee 0%, rgba(241, 211, 238, 0) 70%),
+    radial-gradient(36% 36% at 102% 92%, #c9d9f8 0%, rgba(201, 217, 248, 0) 70%),
+    linear-gradient(160deg, #dff3ff, #e8efff 45%, #eceeff);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(70, 90, 160, 0.3) transparent;
+}
+
+body {
+  font-family: var(--sans);
+  background: transparent;
+  color: var(--ink);
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(29, 91, 208, 0.22);
+}
+
+::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.8;
+}
+
+/* ============================================================
+   Glass surfaces
+   ============================================================ */
+.navbar,
+.card-secondary,
+.card {
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+
+/* Navbar and category card get a cyan tint, like a frosted side panel */
+.navbar,
+.card-secondary {
+  background: linear-gradient(180deg, rgba(182, 235, 255, 0.6), rgba(255, 255, 255, 0.45));
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .navbar,
+  .card-secondary,
+  .card {
+    background: rgba(250, 252, 255, 0.97);
+  }
+}
+
+/* ============================================================
+   Top navbar (floating rounded glass)
+   ============================================================ */
+.navbar {
+  padding: 12px 22px;
+  position: sticky;
+  top: 12px;
+  z-index: 20;
+  max-width: 740px;
+  margin: 12px auto 0;
+  border-radius: 20px;
+}
+
+.navbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 0.98rem;
+}
+
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--grad);
+  box-shadow: 0 0 10px rgba(79, 63, 217, 0.5);
+  display: inline-block;
+}
+
+.mode-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(150, 180, 250, 0.38);
+  color: var(--navy);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 14px rgba(70, 100, 220, 0.18);
+}
+
+/* ============================================================
+   Back button: frosted pill, gradient sweep and sliding arrow on hover
+   ============================================================ */
+.nav-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.back-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 16px 5px 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  isolation: isolate;
+  text-decoration: none;
+  font-family: var(--display);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--navy);
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 14px rgba(70, 100, 220, 0.16), inset 0 1px 0 #fff;
+  transition: color 0.25s ease, box-shadow 0.25s ease, transform 0.15s ease;
+}
+
+/* Gradient that sweeps in from the left on hover */
+.back-link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--grad);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.back-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(79, 63, 217, 0.35);
+  transition: background 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.back-icon svg {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.back-link:hover,
+.back-link:focus-visible {
+  color: #fff;
+  box-shadow: 0 8px 22px rgba(79, 63, 217, 0.4);
+}
+
+.back-link:hover::before,
+.back-link:focus-visible::before {
+  transform: scaleX(1);
+}
+
+.back-link:hover .back-icon,
+.back-link:focus-visible .back-icon {
+  background: #fff;
+  color: var(--blue);
+  box-shadow: 0 4px 10px rgba(16, 38, 47, 0.2);
+}
+
+.back-link:hover .back-icon svg,
+.back-link:focus-visible .back-icon svg {
+  transform: translateX(-2px);
+}
+
+.back-link:active {
+  transform: translateY(1px);
+}
+
+.back-link:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* ============================================================
+   Centered card stack
+   ============================================================ */
+.container {
+  max-width: 740px;
+  margin: 24px auto 64px;
+  padding: 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.card-secondary {
+  border-radius: var(--radius-lg);
+  padding: 24px 26px;
+  color: var(--ink);
+}
+
+.card-secondary-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--blue);
+  margin-bottom: 6px;
+}
+
+.card-secondary-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--grad);
+}
+
+.card-secondary h1 {
+  font-family: var(--display);
+  font-size: 1.4rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.card-secondary p {
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  margin-bottom: 18px;
+}
+
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.category-btn {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(70, 90, 190, 0.07);
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  text-align: center;
+}
+
+.category-btn:hover {
+  background: #fff;
+  border-color: var(--blue);
+}
+
+.category-btn:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-edit:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Selected: blue-to-violet gradient with a soft glow */
+.category-btn.active {
+  background: var(--grad);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 8px 20px rgba(79, 63, 217, 0.32);
+}
+
+.category-btn.active::after {
+  content: "";
+  display: block;
+  width: 22px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 99px;
+  margin: 5px auto 0;
+}
+
+/* Cards 2 and 3 */
+.card {
+  border-radius: var(--radius-lg);
+  padding: 26px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.card-header h2 {
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.card-header .badge-gold {
+  background: rgba(29, 91, 208, 0.12);
+  color: var(--blue);
+  border: 1px solid rgba(29, 91, 208, 0.2);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+/* ============================================================
+   Form controls
+   ============================================================ */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-group.full {
+  grid-column: 1 / -1;
+}
+
+label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+label span.req {
+  color: var(--bad);
+}
+
+input[type="text"],
+select {
+  width: 100%;
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-md);
+  outline: none;
+  box-shadow: 0 1px 3px rgba(70, 90, 190, 0.06);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+input[type="text"]:hover,
+select:hover {
+  border-color: rgba(70, 90, 160, 0.38);
+}
+
+input[type="text"]:focus,
+select:focus {
+  border-color: var(--blue);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(29, 91, 208, 0.18);
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+/* Primary: blue-to-violet gradient with a soft colored glow */
+.btn-primary {
+  background: var(--grad);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 11px 22px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(79, 63, 217, 0.32);
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.btn-primary:hover {
+  background: var(--grad-hover);
+  box-shadow: 0 10px 26px rgba(79, 63, 217, 0.45);
+}
+
+.btn-primary:active {
+  transform: translateY(1px);
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-secondary);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(70, 90, 190, 0.06);
+  transition: all 0.15s ease;
+}
+
+.btn-secondary:hover {
+  color: var(--navy);
+  border-color: var(--blue);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(29, 91, 208, 0.12);
+}
+
+/* ============================================================
+   Search and table
+   ============================================================ */
+.search-box {
+  max-width: 240px;
+  width: 100%;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+thead th {
+  text-align: left;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(70, 90, 160, 0.2);
+}
+
+tbody td {
+  padding: 12px;
+  border-bottom: 1px solid rgba(70, 90, 160, 0.08);
+  vertical-align: middle;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+tbody tr {
+  transition: background 0.15s ease;
+}
+
+tbody tr:hover {
+  background: rgba(29, 91, 208, 0.06);
+}
+
+tbody tr.editing-row {
+  background: rgba(79, 63, 217, 0.09);
+  box-shadow: inset 3px 0 0 var(--violet);
+}
+
+.code-chip {
+  display: inline-block;
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 0.84rem;
+  background: rgba(29, 91, 208, 0.12);
+  color: var(--blue);
+  border: 1px solid rgba(29, 91, 208, 0.2);
+  padding: 3px 9px;
+  border-radius: 8px;
+}
+
+.status-pill {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.status-active {
+  background: rgba(19, 115, 51, 0.12);
+  color: var(--ok);
+  border-color: rgba(19, 115, 51, 0.25);
+}
+
+.status-inactive {
+  background: rgba(70, 90, 160, 0.09);
+  color: var(--ink-muted);
+  border-color: rgba(70, 90, 160, 0.15);
+}
+
+.btn-edit {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--blue);
+  border: 1px solid var(--blue-edge);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-edit:hover {
+  background: var(--grad);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(79, 63, 217, 0.32);
+}
+
+.empty-state {
+  text-align: center;
+  padding: 28px 12px;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+/* ============================================================
+   Toast
+   ============================================================ */
+.toast {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  background: var(--grad);
+  color: #fff;
+  padding: 12px 18px;
+  border-radius: 14px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  box-shadow: 0 10px 26px rgba(79, 63, 217, 0.4);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: all 0.22s ease;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ============================================================
+   List header total, pagination
+   ============================================================ */
+.card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.total-badge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(29, 91, 208, 0.12);
+  color: var(--blue);
+  border: 1px solid rgba(29, 91, 208, 0.2);
+  white-space: nowrap;
+}
+
+.col-action {
+  text-align: right;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.pager-info {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.pager-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.page-indicator {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  min-width: 84px;
+  text-align: center;
+}
+
+.btn-secondary:disabled,
+.btn-secondary:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  color: var(--ink-secondary);
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: none;
+}
+
+/* ============================================================
+   Drafts and RORO pages
+   ============================================================ */
+/* Wider layout for pages with a wider table */
+body.wide .navbar,
+body.wide .container {
+  max-width: 980px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.text-link {
+  color: var(--blue);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid var(--blue-edge);
+}
+
+.text-link:hover {
+  border-bottom-color: var(--blue);
+}
+
+.row-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.btn-delete {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--bad);
+  border: 1px solid rgba(217, 48, 37, 0.35);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-delete:hover {
+  background: var(--bad);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(217, 48, 37, 0.3);
+}
+
+.btn-delete:focus-visible,
+.btn-danger:focus-visible {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
+}
+
+.btn-danger {
+  background: var(--bad);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 10px 20px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(217, 48, 37, 0.3);
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.btn-danger:hover {
+  background: #b8231a;
+  box-shadow: 0 10px 26px rgba(217, 48, 37, 0.42);
+}
+
+.btn-danger:active {
+  transform: translateY(1px);
+}
+
+/* Empty content area (RORO page) */
+.placeholder-box {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 280px;
+  text-align: center;
+  border: 1.5px dashed var(--blue-edge);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.35);
+  padding: 24px;
+}
+
+.placeholder-title {
+  font-family: var(--display);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.placeholder-text {
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+/* Confirmation dialog */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(40, 50, 110, 0.28);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modal-overlay.show {
+  display: flex;
+}
+
+.modal {
+  width: min(440px, 100%);
+  padding: 24px 26px;
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(240, 245, 255, 0.88));
+  border: 1px solid #fff;
+  box-shadow: 0 24px 60px rgba(60, 70, 160, 0.3), inset 0 1px 0 #fff;
+}
+
+.modal h3 {
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.modal p {
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+}
+
+.modal .modal-note {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+@media (max-width: 600px) {
+  .navbar {
+    margin: 8px 10px 0;
+  }
+  .category-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .card-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .search-box {
+    max-width: 100%;
+  }
+  .pager {
+    justify-content: center;
+  }
+}
+
+</style>
+</head>
+<body class="wide">
+  <!-- Navbar -->
+  <header class="navbar">
+    <div class="navbar-inner">
+      <div class="nav-left">
+        <a href="/" class="back-link" aria-label="Go back">
+          <span class="back-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+          </span>
+          <span class="back-text">Back</span>
+        </a>
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>Container Drafts</span>
+        </div>
+      </div>
+      <span class="mode-pill">CONTAINER</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card" aria-label="Saved drafts">
+      <div class="card-header">
+        <div class="card-title-group">
+          <h2>Saved Drafts</h2>
+          <span class="total-badge" id="totalBadge" aria-live="polite"></span>
+        </div>
+        <input
+          type="text"
+          id="searchInput"
+          class="search-box"
+          placeholder="Search SPX, booking, carrier, vessel..."
+          aria-label="Search drafts"
+        />
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>SPX No.</th>
+              <th>Booking No.</th>
+              <th>Carrier</th>
+              <th>Vessel / Voyage</th>
+              <th>Containers</th>
+              <th>Saved</th>
+              <th class="col-action">Action</th>
+            </tr>
+          </thead>
+          <tbody id="draftsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="pager">
+        <span class="pager-info" id="pagerInfo"></span>
+        <div class="pager-controls">
+          <button type="button" class="btn-secondary" id="prevBtn">Previous</button>
+          <span class="page-indicator" id="pageIndicator"></span>
+          <button type="button" class="btn-secondary" id="nextBtn">Next</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Delete confirmation -->
+  <div class="modal-overlay" id="deleteOverlay" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTitle">
+      <h3 id="deleteTitle">Delete this draft?</h3>
+      <p id="deleteText"></p>
+      <p class="modal-note">This cannot be undone.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="deleteCancel">Cancel</button>
+        <button type="button" class="btn-danger" id="deleteConfirm">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+/* ==========================================================================
+   Container drafts
+
+   Reads the same drafts the container form saves in the browser:
+     localStorage "dr_list"  list of { ts, data } drafts, newest first
+     localStorage "dr_cur"   the form as the container page restores it
+
+   Edit   : puts the draft into "dr_cur" and opens the container form,
+            which loads it when the page starts.
+   Delete : removes the draft from "dr_list" after a confirmation.
+   ========================================================================== */
+
+const PAGE_SIZE = 10;                    // drafts shown per page
+const LIST_KEY = "dr_list";
+const CURRENT_KEY = "dr_cur";
+const FORM_PAGE = "./index.html";        // container form page
+
+let currentPage = 1;
+let pendingDeleteId = null;
+let lastFocused = null;
+
+/* ---------- Elements ---------- */
+const searchInput = document.getElementById("searchInput");
+const totalBadge = document.getElementById("totalBadge");
+const draftsBody = document.getElementById("draftsBody");
+const pagerInfo = document.getElementById("pagerInfo");
+const pageIndicator = document.getElementById("pageIndicator");
+const prevBtn = document.getElementById("prevBtn");
+const nextBtn = document.getElementById("nextBtn");
+const toastEl = document.getElementById("toast");
+const deleteOverlay = document.getElementById("deleteOverlay");
+const deleteText = document.getElementById("deleteText");
+const deleteCancel = document.getElementById("deleteCancel");
+const deleteConfirm = document.getElementById("deleteConfirm");
+
+/* ---------- Storage ---------- */
+function readDrafts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(LIST_KEY));
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeDrafts(list) {
+  try {
+    localStorage.setItem(LIST_KEY, JSON.stringify(list));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ---------- Helpers ---------- */
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.add("show");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+}
+
+// One display row per saved draft (the saved time is used as its id)
+function toRow(draft) {
+  const s = (draft.data && draft.data.s) || {};
+  const cons = (draft.data && draft.data.cons) || [];
+  const vesselVoyage = [s.vessel, s.voy].filter(Boolean).join(" / ");
+
+  const row = {
+    id: draft.ts,
+    spx: s.spx || "",
+    booking: s.booking || "",
+    carrier: s.carrierCode || s.carrier || "",
+    vesselVoyage,
+    containers: cons.length,
+    saved: new Date(draft.ts).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+  };
+  row.searchText = [row.spx, row.booking, s.carrier, row.carrier, s.vessel, s.voy, s.shN, s.coN, row.saved]
+    .join(" ")
+    .toLowerCase();
+  return row;
+}
+
+/* ---------- List: search, total, pagination ---------- */
+function renderTable() {
+  const all = readDrafts().map(toRow);
+  const query = searchInput.value.trim().toLowerCase();
+  const filtered = query ? all.filter((r) => r.searchText.includes(query)) : all;
+  const searching = query !== "";
+
+  const noun = all.length === 1 ? "draft" : "drafts";
+  totalBadge.textContent = searching
+    ? `${filtered.length} of ${all.length} ${noun}`
+    : `Total: ${all.length} ${noun}`;
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  currentPage = Math.min(Math.max(1, currentPage), pageCount);
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageRows = filtered.slice(start, start + PAGE_SIZE);
+
+  if (!pageRows.length) {
+    draftsBody.innerHTML = `
+      <tr>
+        <td colspan="7" class="empty-state">
+          ${searching
+            ? `No drafts match <strong>${escapeHtml(searchInput.value.trim())}</strong>.`
+            : `No drafts saved yet. In the container form, open <strong>Drafts</strong> and choose
+               <strong>Save current as draft</strong>. <a class="text-link" href="${FORM_PAGE}">Open the container form</a>`}
+        </td>
+      </tr>`;
+  } else {
+    draftsBody.innerHTML = pageRows
+      .map((r) => `
+        <tr>
+          <td>${r.spx ? `<strong>${escapeHtml(r.spx)}</strong>` : '<span class="muted">Untitled draft</span>'}</td>
+          <td>${escapeHtml(r.booking) || "—"}</td>
+          <td>${r.carrier ? `<span class="code-chip">${escapeHtml(r.carrier)}</span>` : "—"}</td>
+          <td>${escapeHtml(r.vesselVoyage) || "—"}</td>
+          <td>${r.containers}</td>
+          <td class="nowrap">${escapeHtml(r.saved)}</td>
+          <td class="col-action">
+            <div class="row-actions">
+              <button type="button" class="btn-edit" data-action="edit" data-id="${r.id}">Edit</button>
+              <button type="button" class="btn-delete" data-action="delete" data-id="${r.id}">Delete</button>
+            </div>
+          </td>
+        </tr>`)
+      .join("");
+  }
+
+  pagerInfo.textContent = filtered.length
+    ? `Showing ${start + 1}–${start + pageRows.length} of ${filtered.length}`
+    : "No records";
+  pageIndicator.textContent = `Page ${currentPage} of ${pageCount}`;
+  prevBtn.disabled = currentPage <= 1;
+  nextBtn.disabled = currentPage >= pageCount;
+}
+
+/* ---------- Edit ---------- */
+function editDraft(id) {
+  const draft = readDrafts().find((d) => d.ts === id);
+  if (!draft) {
+    showToast("Draft not found");
+    renderTable();
+    return;
+  }
+  try {
+    // The container form restores "dr_cur" when it starts
+    localStorage.setItem(CURRENT_KEY, JSON.stringify(draft.data));
+  } catch (e) {
+    showToast("Could not open this draft");
+    return;
+  }
+  window.location.href = FORM_PAGE;
+}
+
+/* ---------- Delete (with confirmation) ---------- */
+function openDelete(id) {
+  const draft = readDrafts().find((d) => d.ts === id);
+  if (!draft) return;
+  const row = toRow(draft);
+
+  pendingDeleteId = id;
+  lastFocused = document.activeElement;
+  deleteText.textContent = row.spx || row.booking
+    ? `${row.spx ? `SPX ${row.spx}` : `Booking ${row.booking}`} (saved ${row.saved}) will be removed.`
+    : `The untitled draft saved ${row.saved} will be removed.`;
+
+  deleteOverlay.classList.add("show");
+  deleteOverlay.setAttribute("aria-hidden", "false");
+  deleteCancel.focus();
+}
+
+function closeDelete() {
+  pendingDeleteId = null;
+  deleteOverlay.classList.remove("show");
+  deleteOverlay.setAttribute("aria-hidden", "true");
+  if (lastFocused && document.contains(lastFocused)) lastFocused.focus();
+}
+
+function confirmDelete() {
+  const list = readDrafts();
+  const next = list.filter((d) => d.ts !== pendingDeleteId);
+
+  if (next.length === list.length) {
+    closeDelete();
+    renderTable();
+    return;
+  }
+  if (!writeDrafts(next)) {
+    showToast("Could not delete the draft");
+    return;
+  }
+  lastFocused = null;       // the row's button no longer exists
+  closeDelete();
+  renderTable();
+  showToast("Draft deleted");
+}
+
+/* ---------- Events ---------- */
+draftsBody.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  if (btn.dataset.action === "edit") editDraft(id);
+  if (btn.dataset.action === "delete") openDelete(id);
+});
+
+searchInput.addEventListener("input", () => {
+  currentPage = 1;
+  renderTable();
+});
+
+prevBtn.addEventListener("click", () => { currentPage -= 1; renderTable(); });
+nextBtn.addEventListener("click", () => { currentPage += 1; renderTable(); });
+
+deleteCancel.addEventListener("click", closeDelete);
+deleteConfirm.addEventListener("click", confirmDelete);
+deleteOverlay.addEventListener("mousedown", (e) => {
+  if (e.target === deleteOverlay) closeDelete();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && deleteOverlay.classList.contains("show")) closeDelete();
+});
+
+// Another tab changed the drafts: keep this list up to date
+window.addEventListener("storage", (e) => {
+  if (e.key === LIST_KEY) renderTable();
+});
+
+renderTable();
+
+</script>
+</body>
+</html>

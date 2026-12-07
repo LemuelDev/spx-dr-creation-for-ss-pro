@@ -913,14 +913,15 @@ function showDrafts() {
   });
 
   openModal('Draft history', wrap, [
-    ['Save current as draft', () => {
-      list.unshift({ ts: Date.now(), data: collect() });
-      store.set('dr_list', list.slice(0, 50));
-      showDrafts();
-      toast('Draft saved');
-    }, 'pri'],
-    ['Close', closeModal],
-  ]);
+  ['View all drafts', () => { window.location.href = './draft.html'; }, 'left'],   // <-- new
+  ['Save current as draft', () => {
+    list.unshift({ ts: Date.now(), data: collect() });
+    store.set('dr_list', list.slice(0, 50));
+    showDrafts();
+    toast('Draft saved');
+  }, 'pri'],
+  ['Close', closeModal],
+]);
 }
 
 $('#bDr').onclick = showDrafts;
