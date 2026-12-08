@@ -1,44 +1,22 @@
 /* ==========================================================================
    RORO: choose a carrier, drop an IVSI folder, press "Generate output".
 
-   The folder is read in the browser: every .xlsm file inside it (sub-folders
-   included) is listed, then the files are sent ONE BY ONE to the backend,
-   which opens each file and creates its output. A file that fails does not
-   stop the others.
-
-   Settings (change these to match your backend)
-     ENDPOINT    where each file is sent (POST, multipart/form-data)
-     FILE_FIELD  name of the file field in that request
-                 (the request also carries: carrier, carrierName, path)
-     EXTENSION   the files that are used
-     MAX_FILE_MB largest file accepted
-     MAX_FILES   most files accepted in one folder
-     MAX_SCAN    most entries read from a dropped folder
-
-   The server may answer each request with either
-     - JSON  { txtFileName, txtContent, pdfFileName, pdfBase64 }   (same as the container page)
-     - JSON  { error: "message" }
-     - a single file (any type) as a normal download
+   Reads Excel files (.xlsx, .xls, .xlsm) from the selected folder in the
+   browser, sends them in one batch to the backend endpoint, and provides
+   the resulting ZIP (containing PDF/ and TXT/ subfolders) for download.
    ========================================================================== */
 
-const ENDPOINT = "/generate-roro";
-const FILE_FIELD = "file";
-const EXTENSION = ".xlsm";
-const MAX_FILE_MB = 10;
+const ENDPOINT = "/api/acl-roro/generate";
+const FILES_FIELD = "files";
+const ALLOWED_EXTENSIONS = [".xlsx", ".xls", ".xlsm"];
+const MAX_FILE_MB = 15;
 const MAX_FILES = 200;
 const MAX_SCAN = 5000;
 
-/* ---------- Carriers ----------
-   SAMPLE list for now. Replace loadCarriers() with a call to your database
-   (for example: const res = await fetch("/api/carriers"); return res.json();)
-   as long as it returns [{ code, name }, ...]. */
 const SAMPLE_CARRIERS = [
-  { code: "NYK", name: "Nippon Yusen Kaisha" },
-  { code: "MOL", name: "Mitsui O.S.K. Lines" },
-  { code: "KLN", name: "Kawasaki Kisen Kaisha (K Line)" },
-  { code: "WWL", name: "Wallenius Wilhelmsen" },
-  { code: "HAL", name: "Hoegh Autoliners" },
-  { code: "EUK", name: "EUKOR Car Carriers" },
+  { code: "MAEU", name: "CY MAERSK LINE" },
+  { code: "CMDU", name: "CMA CGM LINE" },
+  { code: "COSU", name: "COSCO" },
 ];
 
 async function loadCarriers() {
@@ -66,13 +44,12 @@ const downloadAllBtn = document.getElementById("downloadAllBtn");
 
 /* ---------- State ---------- */
 let carriers = [];
-let entries = [];            // [{ file, path, status: ready|working|done|error, error }]
+let entries = []; // [{ file, path, ext, status: ready|working|done|error, error }]
 let busy = false;
-let stopRequested = false;
-let controller = null;       // lets "Stop" cancel the request that is running
-let outputs = [];            // [{ name, blob, url }]
+let controller = null;
+let outputs = []; // [{ name, blob, url }]
 
-dzHint.textContent = `or click to browse \u00b7 every ${EXTENSION} file inside is processed`;
+dzHint.textContent = `or click to browse · ${ALLOWED_EXTENSIONS.join(", ")} files inside are processed`;
 
 /* ---------- Helpers ---------- */
 function setMessage(text, type = "") {
@@ -88,7 +65,13 @@ function formatSize(bytes) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-const selectedCarrier = () => carriers.find((c) => c.code === carrierSelect.value) || null;
+const selectedCarrier = () =>
+  carriers.find((c) => c.code === carrierSelect.value) || null;
+
+function getMatchedExtension(fileName) {
+  const lower = String(fileName || "").toLowerCase();
+  return ALLOWED_EXTENSIONS.find((ext) => lower.endsWith(ext)) || null;
+}
 
 function updateControls() {
   const ready = entries.length > 0 && !!selectedCarrier();
@@ -99,10 +82,15 @@ function updateControls() {
   dropzone.disabled = busy;
   carrierSelect.disabled = busy || !carriers.length;
 
-  if (busy || ready) readyHint.textContent = "";
-  else if (!selectedCarrier() && !entries.length) readyHint.textContent = `Select a carrier and choose a folder with ${EXTENSION} files to continue.`;
-  else if (!selectedCarrier()) readyHint.textContent = "Select a carrier to continue.";
-  else readyHint.textContent = `Choose a folder with ${EXTENSION} files to continue.`;
+  if (busy || ready) {
+    readyHint.textContent = "";
+  } else if (!selectedCarrier() && !entries.length) {
+    readyHint.textContent = "Select a carrier and choose a folder with Excel files to continue.";
+  } else if (!selectedCarrier()) {
+    readyHint.textContent = "Select a carrier to continue.";
+  } else {
+    readyHint.textContent = "Choose a folder with Excel files to continue.";
+  }
 }
 
 /* ---------- Carrier drop-down ---------- */
@@ -127,7 +115,9 @@ async function populateCarriers() {
     carrierSelect.append(option);
   });
 
-  if (!carriers.length) setMessage("The carrier list could not be loaded.", "error");
+  if (!carriers.length) {
+    setMessage("The carrier list could not be loaded.", "error");
+  }
   updateControls();
 }
 
@@ -135,10 +125,10 @@ carrierSelect.addEventListener("change", updateControls);
 
 /* ---------- Folder contents list ---------- */
 const STATUS = {
-  ready:   { label: "Ready",       cls: "status-inactive" },
+  ready: { label: "Ready", cls: "status-inactive" },
   working: { label: "Processing…", cls: "status-working" },
-  done:    { label: "Done",        cls: "status-active" },
-  error:   { label: "Failed",      cls: "status-error" },
+  done: { label: "Done", cls: "status-active" },
+  error: { label: "Failed", cls: "status-error" },
 };
 
 function renderList() {
@@ -150,17 +140,20 @@ function renderList() {
 
     const icon = document.createElement("span");
     icon.className = "file-icon";
-    icon.textContent = "XLSM";
+    icon.textContent = (entry.ext || ".XLSX").replace(".", "").toUpperCase();
 
     const meta = document.createElement("div");
     meta.className = "file-meta";
+
     const name = document.createElement("span");
     name.className = "file-name";
     name.textContent = entry.path;
     name.title = entry.path;
+
     const size = document.createElement("span");
     size.className = "file-size";
     size.textContent = entry.status === "error" ? entry.error : formatSize(entry.file.size);
+
     meta.append(name, size);
 
     const pill = document.createElement("span");
@@ -190,14 +183,13 @@ function clearFolder() {
   updateControls();
 }
 
-/* ---------- Reading a folder ----------
-   list = [{ file, path }] where path looks like "Folder/Sub/name.xlsm" */
+/* ---------- Reading a folder ---------- */
 function loadSelection(list) {
   clearOutputs();
 
   if (!list.length) {
     clearFolder();
-    setMessage("No files were found. Choose a folder that contains files.", "error");
+    setMessage("No files were found. Choose a folder that contains Excel files.", "error");
     return;
   }
 
@@ -210,30 +202,49 @@ function loadSelection(list) {
 
   list.forEach(({ file, path }) => {
     const lower = file.name.toLowerCase();
-    // Excel's "~$name.xlsm" lock files and every non-.xlsm file are ignored
-    if (lower.startsWith("~$") || !lower.endsWith(EXTENSION)) { otherCount += 1; return; }
-    if (file.size === 0) { rejected.push(`${path} (empty)`); return; }
-    if (file.size > MAX_FILE_MB * 1024 * 1024) { rejected.push(`${path} (over ${MAX_FILE_MB} MB)`); return; }
-    found.push({ file, path });
+    const matchedExt = getMatchedExtension(lower);
+
+    if (lower.startsWith("~$") || !matchedExt) {
+      otherCount += 1;
+      return;
+    }
+    if (file.size === 0) {
+      rejected.push(`${path} (empty)`);
+      return;
+    }
+    if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      rejected.push(`${path} (over ${MAX_FILE_MB} MB)`);
+      return;
+    }
+    found.push({ file, path, ext: matchedExt });
   });
 
   if (!found.length) {
     clearFolder();
-    setMessage(`No usable ${EXTENSION} files were found in "${folderName}".`, "error");
+    setMessage(`No usable Excel files (${ALLOWED_EXTENSIONS.join(", ")}) were found in "${folderName}".`, "error");
     return;
   }
+
   if (found.length > MAX_FILES) {
     clearFolder();
-    setMessage(`"${folderName}" has ${found.length} ${EXTENSION} files. The limit is ${MAX_FILES} per run.`, "error");
+    setMessage(`"${folderName}" has ${found.length} Excel files. The limit is ${MAX_FILES} per run.`, "error");
     return;
   }
 
-  found.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
-  entries = found.map(({ file, path }) => ({ file, path, status: "ready", error: "" }));
+  found.sort((a, b) =>
+    a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" })
+  );
+  entries = found.map(({ file, path, ext }) => ({
+    file,
+    path,
+    ext,
+    status: "ready",
+    error: "",
+  }));
 
-  const parts = [`${plural(entries.length, EXTENSION + " file")} found in "${folderName}"`];
+  const parts = [`${plural(entries.length, "Excel file")} found in "${folderName}"`];
   if (otherCount) parts.push(`${plural(otherCount, "other file")} ignored`);
-  folderSummary.textContent = parts.join(" \u00b7 ");
+  folderSummary.textContent = parts.join(" · ");
   folderPanel.hidden = false;
   renderList();
 
@@ -247,28 +258,33 @@ function loadSelection(list) {
   updateControls();
 }
 
-/* Click: the browser's folder picker (gives every file with its relative path) */
+/* Click: browser folder picker */
 dropzone.addEventListener("click", () => {
   if (busy) return;
   if (!("webkitdirectory" in folderInput)) {
-    setMessage("This browser cannot select folders. Please use Chrome, Edge or Firefox.", "error");
+    setMessage("This browser cannot select folders. Please use Chrome, Edge, or Firefox.", "error");
     return;
   }
   folderInput.click();
 });
 
 folderInput.addEventListener("change", () => {
-  const list = [...folderInput.files].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
-  folderInput.value = "";      // lets the same folder be chosen again later
+  const list = [...folderInput.files].map((file) => ({
+    file,
+    path: file.webkitRelativePath || file.name,
+  }));
+  folderInput.value = "";
   loadSelection(list);
 });
 
-/* Drop: walk the dropped folder (and its sub-folders) */
+/* Drop: walk dropped folder & subfolders */
 async function walkEntries(roots) {
   const list = [];
 
   async function walk(entry) {
-    if (list.length >= MAX_SCAN) throw new Error(`That folder has too many files (over ${MAX_SCAN}).`);
+    if (list.length >= MAX_SCAN) {
+      throw new Error(`That folder has too many files (over ${MAX_SCAN}).`);
+    }
 
     if (entry.isFile) {
       const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
@@ -276,7 +292,7 @@ async function walkEntries(roots) {
     } else if (entry.isDirectory) {
       const reader = entry.createReader();
       let batch;
-      do {                     // readEntries returns a limited batch each time
+      do {
         batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
         for (const child of batch) await walk(child);
       } while (batch.length);
@@ -303,13 +319,14 @@ dropzone.addEventListener("drop", async (e) => {
   dropzone.classList.remove("dragover");
   if (busy) return;
 
-  // The dropped items must be read now: they are gone after the first await
   const items = [...(e.dataTransfer.items || [])];
   const roots = items
-    .map((item) => (item.kind === "file" && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+    .map((item) =>
+      item.kind === "file" && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null
+    )
     .filter(Boolean);
 
-  if (!roots.length) {         // no folder support: use the plain file list
+  if (!roots.length) {
     loadSelection([...(e.dataTransfer.files || [])].map((file) => ({ file, path: file.name })));
     return;
   }
@@ -324,7 +341,6 @@ dropzone.addEventListener("drop", async (e) => {
   }
 });
 
-// A file dropped outside the drop area should not make the browser open it
 ["dragover", "drop"].forEach((type) => {
   window.addEventListener(type, (e) => {
     if (!dropzone.contains(e.target)) e.preventDefault();
@@ -333,69 +349,58 @@ dropzone.addEventListener("drop", async (e) => {
 
 clearBtn.addEventListener("click", clearFolder);
 
-/* ---------- Sending each file to the backend ---------- */
-function base64ToBlob(base64, type) {
-  const binary = atob(String(base64).replace(/\s+/g, ""));
-  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-  return new Blob([bytes], { type });
-}
-
+/* ---------- Sending batch to backend & handling ZIP ---------- */
 function filenameFromDisposition(header) {
   if (!header) return null;
   const match = header.match(/filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i);
   return match ? decodeURIComponent(match[1].trim()) : null;
 }
 
-// Turn one server response into a list of { name, blob }
-async function readOutputs(response, baseName) {
-  const type = (response.headers.get("content-type") || "").toLowerCase();
-
-  if (type.includes("application/json")) {
-    const result = await response.json();
-    if (result.error) throw new Error(result.error);
-
-    const list = [];
-    if (typeof result.txtContent === "string") {
-      list.push({
-        name: result.txtFileName || `${baseName}.txt`,
-        blob: new Blob([result.txtContent], { type: "text/plain" }),
-      });
-    }
-    if (result.pdfBase64) {
-      list.push({
-        name: result.pdfFileName || `${baseName}.pdf`,
-        blob: base64ToBlob(result.pdfBase64, "application/pdf"),
-      });
-    }
-    if (!list.length) throw new Error("The server did not return any files.");
-    return list;
-  }
-
-  const blob = await response.blob();
-  const name = filenameFromDisposition(response.headers.get("content-disposition")) || `${baseName}-output`;
-  return [{ name, blob }];
+function triggerDownload(url, name) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
-async function processFile(entry, carrier, signal) {
+async function sendBatch(fileEntries, carrier, signal) {
   const form = new FormData();
-  form.append(FILE_FIELD, entry.file, entry.file.name);
   form.append("carrier", carrier.code);
   form.append("carrierName", carrier.name);
-  form.append("path", entry.path);
 
-  const response = await fetch(ENDPOINT, { method: "POST", body: form, signal });
+  for (const entry of fileEntries) {
+    form.append(FILES_FIELD, entry.file, entry.file.name);
+    form.append("paths", entry.path);
+  }
+
+  const response = await fetch(ENDPOINT, {
+    method: "POST",
+    body: form,
+    signal,
+  });
 
   if (!response.ok) {
     const text = await response.text();
     let message = `Request failed (${response.status})`;
-    try { message = JSON.parse(text).error || message; } catch (e) { if (text) message += `: ${text.slice(0, 120)}`; }
+    try {
+      message = JSON.parse(text).error || message;
+    } catch (_) {
+      if (text) message += `: ${text.slice(0, 140)}`;
+    }
     throw new Error(message);
   }
-  return readOutputs(response, entry.file.name.replace(/\.[^.]+$/, ""));
+
+  const blob = await response.blob();
+  const zipName =
+    filenameFromDisposition(response.headers.get("content-disposition")) ||
+    `ACL_RORO_${carrier.code}_OUTPUT.zip`;
+
+  return [{ name: zipName, blob }];
 }
 
 /* ---------- Output list ---------- */
-// Two files may come back with the same name: "DR.txt", "DR (2).txt"
 function uniqueName(name) {
   if (!outputs.some((o) => o.name === name)) return name;
   const dot = name.lastIndexOf(".");
@@ -406,15 +411,8 @@ function uniqueName(name) {
   return `${stem} (${n})${ext}`;
 }
 
-function downloadLink(url, name) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  return link;
-}
-
-function addOutputs(list) {
-  list.forEach(({ name, blob }) => {
+function addOutputs(list, autoDownload = true) {
+  list.forEach(({ name, blob }, idx) => {
     const finalName = uniqueName(name);
     const url = URL.createObjectURL(blob);
     outputs.push({ name: finalName, blob, url });
@@ -427,34 +425,35 @@ function addOutputs(list) {
     label.textContent = finalName;
     label.title = finalName;
 
-    const link = downloadLink(url, finalName);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = finalName;
     link.className = "btn-edit";
     link.textContent = "Download";
 
     item.append(label, link);
     resultList.append(item);
+
+    if (autoDownload) {
+      setTimeout(() => triggerDownload(url, finalName), idx * 200);
+    }
   });
+
   resultsEl.hidden = false;
   downloadAllBtn.hidden = outputs.length < 2;
 }
 
 downloadAllBtn.addEventListener("click", () => {
-  // Spaced out so the browser does not block the extra downloads
   outputs.forEach((o, i) => {
-    setTimeout(() => {
-      const link = downloadLink(o.url, o.name);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    }, i * 300);
+    setTimeout(() => triggerDownload(o.url, o.name), i * 300);
   });
 });
 
-/* ---------- Generate (loops over every file) ---------- */
-function setProgress(done, total) {
-  const percent = total ? Math.round((done / total) * 100) : 0;
-  progressBar.style.width = `${percent}%`;
-  progressEl.setAttribute("aria-valuenow", String(percent));
+/* ---------- Generate ---------- */
+function setProgress(percent) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  progressBar.style.width = `${clamped}%`;
+  progressEl.setAttribute("aria-valuenow", String(clamped));
 }
 
 async function generate() {
@@ -462,49 +461,48 @@ async function generate() {
   if (busy || !entries.length || !carrier) return;
 
   busy = true;
-  stopRequested = false;
   controller = new AbortController();
   clearOutputs();
-  entries.forEach((e) => { e.status = "ready"; e.error = ""; });
+  entries.forEach((e) => {
+    e.status = "working";
+    e.error = "";
+  });
   renderList();
   progressEl.hidden = false;
-  setProgress(0, entries.length);
+  setProgress(25);
   updateControls();
-
-  let succeeded = 0;
-  let failed = 0;
+  setMessage(`Sending ${plural(entries.length, "file")} for ${carrier.name}...`);
 
   try {
-    for (let i = 0; i < entries.length; i += 1) {
-      if (stopRequested) break;
+    const zipOutputs = await sendBatch(entries, carrier, controller.signal);
+    setProgress(90);
 
-      const entry = entries[i];
-      entry.status = "working";
-      renderList();
-      setMessage(`Processing ${i + 1} of ${entries.length}: ${entry.path}`);
+    entries.forEach((e) => {
+      e.status = "done";
+    });
+    renderList();
+    addOutputs(zipOutputs, true);
+    setProgress(100);
 
-      try {
-        addOutputs(await processFile(entry, carrier, controller.signal));
-        entry.status = "done";
-        succeeded += 1;
-      } catch (err) {
-        if (err.name === "AbortError") { entry.status = "ready"; break; }
-        console.error(err);
-        entry.status = "error";
-        entry.error = err.message || "Failed";
-        failed += 1;
-      }
-      renderList();
-      setProgress(succeeded + failed, entries.length);
-    }
-
-    const handled = succeeded + failed;
-    if (stopRequested) {
-      setMessage(`Stopped after ${handled} of ${entries.length}. ${plural(succeeded, "file")} processed, ${failed} failed.`);
-    } else if (failed === 0) {
-      setMessage(`Done. ${plural(succeeded, "file")} processed, ${plural(outputs.length, "output")} ready below.`, "success");
+    setMessage(
+      `Done. Processed ${plural(entries.length, "file")} into ${zipOutputs[0].name} (PDF/ and TXT/).`,
+      "success"
+    );
+  } catch (err) {
+    if (err.name === "AbortError") {
+      entries.forEach((e) => {
+        if (e.status === "working") e.status = "ready";
+      });
+      setMessage("Generation cancelled.");
     } else {
-      setMessage(`${succeeded} processed, ${failed} failed. The failed files are marked in the list.`, "error");
+      console.error(err);
+      entries.forEach((e) => {
+        if (e.status === "working") {
+          e.status = "error";
+          e.error = err.message || "Failed";
+        }
+      });
+      setMessage(err.message || "Failed to generate RORO output.", "error");
     }
   } finally {
     busy = false;
@@ -516,7 +514,6 @@ async function generate() {
 }
 
 stopBtn.addEventListener("click", () => {
-  stopRequested = true;
   if (controller) controller.abort();
 });
 

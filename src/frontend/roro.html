@@ -35,7 +35,7 @@
         <span class="badge-gold">DR CREATION (RORO)</span>
       </div>
 
-      <!-- Carrier: a drop-down, filled in by roro.js (sample list for now, database later) -->
+      <!-- Carrier: a drop-down, filled in by roro.js -->
       <div class="form-group carrier-field">
         <label for="carrierSelect">Carrier name <span class="req">*</span></label>
         <select id="carrierSelect" required disabled>
@@ -43,7 +43,7 @@
         </select>
       </div>
 
-      <!-- The real folder picker is hidden: the drop area below opens it -->
+      <!-- Hidden folder picker opened by clicking the dropzone -->
       <input type="file" id="folderInput" webkitdirectory multiple hidden />
 
       <!-- Drop area: drag a folder here or click to browse for one -->
@@ -55,7 +55,7 @@
         <span class="dz-hint" id="dzHint"></span>
       </button>
 
-      <!-- Shown once a folder is chosen: every .xlsm file found inside it -->
+      <!-- Shown once a folder is chosen: every Excel file found inside it -->
       <div class="folder-panel" id="folderPanel" hidden>
         <div class="folder-head">
           <p class="folder-summary" id="folderSummary"></p>
@@ -64,7 +64,7 @@
         <ul class="file-list" id="fileList"></ul>
       </div>
 
-      <!-- Progress while the files are processed -->
+      <!-- Progress while the batch is processed -->
       <div class="progress" id="progress" role="progressbar" aria-label="Processing progress"
            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
         <div class="progress-bar" id="progressBar"></div>
@@ -79,7 +79,7 @@
         <button type="button" class="btn-secondary" id="stopBtn" hidden>Stop</button>
       </div>
 
-      <!-- Generated files (filled in by roro.js) -->
+      <!-- Generated ZIP output (filled in by roro.js) -->
       <div class="results" id="results" hidden>
         <div class="results-head">
           <h3 class="results-title">Output files</h3>

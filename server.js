@@ -1,11 +1,19 @@
 const express = require("express");
+const multer = require("multer");
+const fsp = require("fs/promises");
 const path = require("path");
+const os = require("os");
+
 const { DockReceiptTxtService } = require("./src/generators/drTxtGenerator");
 const { mapFrontendToDR } = require("./src/services/mapFrontendToDR");
 const { PdfGeneratorService } = require("./src/services/pdfGenerator");
+const { processAclRoroFolder } = require("./src/generators/aclRoroGenerator");
+
 const app = express();
+const upload = multer({ storage: multer.memoryStorage() });
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 /*
 |--------------------------------------------------------------------------
@@ -14,9 +22,9 @@ app.use(express.json());
 */
 
 app.use(
-    express.static(
-        path.join(__dirname, "src", "frontend")
-    )
+  express.static(
+    path.join(__dirname, "src", "frontend")
+  )
 );
 
 /*
@@ -26,16 +34,14 @@ app.use(
 */
 
 app.get("/", (req, res) => {
-
-    res.sendFile(
-        path.join(
-            __dirname,
-            "src",
-            "frontend",
-            "index.html"
-        )
-    );
-
+  res.sendFile(
+    path.join(
+      __dirname,
+      "src",
+      "frontend",
+      "index.html"
+    )
+  );
 });
 
 /*
@@ -44,18 +50,17 @@ app.get("/", (req, res) => {
 |--------------------------------------------------------------------------
 */
 
-
-
-
 // Loaded once into memory at server startup
-
 const templatePath =
   process.env.DR_TEMPLATE_PATH ||
-  path.join(__dirname, 'src', 'templates', 'SPX DR.xlsm');
+  path.join(__dirname, "src", "templates", "SPX DR.xlsm");
+
+const roroPath =
+  process.env.RORO_TEMPLATE ||
+  path.join(__dirname, "src", "templates", "ACL RORO.xlsm");
 
 const drService = new DockReceiptTxtService(templatePath);
 const pdfGenerator = new PdfGeneratorService(templatePath);
-
 
 app.post("/generate-dr", async (req, res) => {
   try {
@@ -112,12 +117,87 @@ app.post("/generate-dr", async (req, res) => {
   }
 });
 
+/*
+|--------------------------------------------------------------------------
+| Generate ACL RORO Endpoint
+|--------------------------------------------------------------------------
+*/
 
+app.post("/api/acl-roro/generate", upload.array("files"), async (req, res) => {
+  const body = req.body || {};
+  const uploadedFiles = req.files || [];
 
-const PORT = 3000;
+  let tempUploadDir = null;
+  let zipOutPath = null;
+
+  try {
+    let targetInputFolder = null;
+
+    if (uploadedFiles.length > 0) {
+      tempUploadDir = await fsp.mkdtemp(path.join(os.tmpdir(), "acl-roro-in-"));
+      const rawPaths = Array.isArray(body.paths)
+        ? body.paths
+        : body.paths
+        ? [body.paths]
+        : [];
+
+      for (let i = 0; i < uploadedFiles.length; i++) {
+        const file = uploadedFiles[i];
+        const relPath = rawPaths[i] || file.originalname;
+        const safeName = path.basename(relPath);
+        await fsp.writeFile(path.join(tempUploadDir, safeName), file.buffer);
+      }
+
+      targetInputFolder = tempUploadDir;
+    } else if (typeof body.inputFolder === "string" && body.inputFolder.trim()) {
+      targetInputFolder = path.resolve(body.inputFolder.trim());
+      const stat = await fsp.stat(targetInputFolder);
+      if (!stat.isDirectory()) {
+        return res.status(400).json({
+          error: "Provided inputFolder is not a directory.",
+        });
+      }
+    } else {
+      return res.status(400).json({
+        error: "Please upload Excel files or provide a valid inputFolder path.",
+      });
+    }
+
+    zipOutPath = path.join(os.tmpdir(), `acl_roro_output_${Date.now()}.zip`);
+
+    const result = await processAclRoroFolder({
+      inputFolder: targetInputFolder,
+      templatePath: roroPath,
+      zipOutPath,
+    });
+
+    res.download(result.zipPath, "ACL_RORO_OUTPUT.zip", async (err) => {
+      await fsp.unlink(result.zipPath).catch(() => {});
+      if (tempUploadDir) {
+        await fsp.rm(tempUploadDir, { recursive: true, force: true }).catch(() => {});
+      }
+      if (err && !res.headersSent) {
+        console.error("Download error:", err);
+      }
+    });
+  } catch (err) {
+    if (zipOutPath) await fsp.unlink(zipOutPath).catch(() => {});
+    if (tempUploadDir) {
+      await fsp.rm(tempUploadDir, { recursive: true, force: true }).catch(() => {});
+    }
+    console.error("ACL RORO generation failed:", err);
+    return res.status(500).json({
+      error: err.message || "Failed to generate ACL RORO output.",
+    });
+  }
+});
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
+});
+
+const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
-
-    console.log(`Server running at  http://localhost:${PORT}`);
-
+  console.log(`Server running at  http://localhost:${PORT}`);
 });
