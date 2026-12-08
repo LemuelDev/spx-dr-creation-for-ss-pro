@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="codes.css" />
+  <link rel="stylesheet" href="roro.css" />
 </head>
 <body>
   <!-- Navbar -->
@@ -22,24 +23,73 @@
         </a>
       </div>
       <div class="brand">
-          <span>RORO</span>
-        </div>
+        <span>DR CREATION (RORO)</span>
+      </div>
     </div>
   </header>
 
   <main class="container">
-    <!-- Content area: no inputs here, the content will be added later -->
-    <section class="card" aria-label="RORO content">
+    <section class="card" aria-label="RORO output generator">
       <div class="card-header">
-        <h2>RORO</h2>
-        <span class="badge-gold">RORO</span>
+        <h2>IVSI Document</h2>
+        <span class="badge-gold">DR CREATION (RORO)</span>
       </div>
 
-      <div class="placeholder-box">
-        <p class="placeholder-title">RORO content goes here</p>
-        <p class="placeholder-text">This page is ready for its content.</p>
+      <!-- Carrier: a drop-down, filled in by roro.js (sample list for now, database later) -->
+      <div class="form-group carrier-field">
+        <label for="carrierSelect">Carrier name <span class="req">*</span></label>
+        <select id="carrierSelect" required disabled>
+          <option value="">Loading carriers...</option>
+        </select>
+      </div>
+
+      <!-- The real folder picker is hidden: the drop area below opens it -->
+      <input type="file" id="folderInput" webkitdirectory multiple hidden />
+
+      <!-- Drop area: drag a folder here or click to browse for one -->
+      <button type="button" class="dropzone" id="dropzone">
+        <span class="dz-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+        </span>
+        <span class="dz-title">Drag and drop your IVSI folder here</span>
+        <span class="dz-hint" id="dzHint"></span>
+      </button>
+
+      <!-- Shown once a folder is chosen: every .xlsm file found inside it -->
+      <div class="folder-panel" id="folderPanel" hidden>
+        <div class="folder-head">
+          <p class="folder-summary" id="folderSummary"></p>
+          <button type="button" class="btn-secondary btn-small" id="clearBtn">Clear</button>
+        </div>
+        <ul class="file-list" id="fileList"></ul>
+      </div>
+
+      <!-- Progress while the files are processed -->
+      <div class="progress" id="progress" role="progressbar" aria-label="Processing progress"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+        <div class="progress-bar" id="progressBar"></div>
+      </div>
+
+      <!-- Errors and status messages -->
+      <p class="form-message" id="message" role="status" aria-live="polite"></p>
+      <p class="ready-hint" id="readyHint"></p>
+
+      <div class="form-actions">
+        <button type="button" class="btn-primary" id="generateBtn" disabled>Generate output</button>
+        <button type="button" class="btn-secondary" id="stopBtn" hidden>Stop</button>
+      </div>
+
+      <!-- Generated files (filled in by roro.js) -->
+      <div class="results" id="results" hidden>
+        <div class="results-head">
+          <h3 class="results-title">Output files</h3>
+          <button type="button" class="btn-secondary btn-small" id="downloadAllBtn" hidden>Download all</button>
+        </div>
+        <ul class="result-list" id="resultList"></ul>
       </div>
     </section>
   </main>
+
+  <script src="roro.js"></script>
 </body>
 </html>

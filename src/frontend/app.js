@@ -2,10 +2,15 @@
    NACCS Smart Dock Receipt - application logic
    Requires data.js (defines the lookup lists in the constant D).
 
+   The form sections (Booking ... Contact) are written in container.html.
+   This file only builds HTML that appears AFTER something is clicked:
+   item / mark / container cards, the Notify 2 box, dialogs and the
+   autocomplete list.
+
    Sections
      1. Settings and small helpers
-     2. Field builders (HTML for inputs)
-     3. Page layout (and Notify 2)
+     2. Field builders (HTML for the cards added by buttons)
+     3. Page set-up (data-driven bits of container.html) and Notify 2
      4. Section navigation
      5. Repeaters (items, marks, containers)
      6. Line counters
@@ -25,6 +30,8 @@
    ========================================================================== */
 
 // Maximum characters per line in the multi-line boxes (adjust to the real limit).
+// The boxes written in container.html use the same number in data-lim="L,35":
+// if you change it here, change it there too.
 const LINE = 35;
 
 // Maximum number of boxes (same as the Excel template).
@@ -78,8 +85,10 @@ function set(key, value) {
 
 /* ==========================================================================
    2. Field builders
-   Every field has data-f="key". Fields inside repeater cards also have
-   data-r so they are not mixed up with the static fields.
+   Used for the cards that are added when a button is clicked (items, marks,
+   containers, Notify 2). Every field has data-f="key". Fields inside
+   repeater cards also have data-r so they are not mixed up with the static
+   fields written in container.html.
    ========================================================================== */
 
 // Text input. Options: v value, p placeholder, l maxlength, ro disabled (auto-filled),
@@ -122,154 +131,20 @@ function S(key, label, options, selected, isRepeater, disabled) {
 
 
 /* ==========================================================================
-   3. Page layout
+   3. Page set-up
+   The page itself is in container.html. Two things still come from here:
+     - the Forwarder choices (they live in data.js, so they are filled in here)
+     - the max number of containers (so it stays tied to MAX above)
    ========================================================================== */
 
-const SECTIONS = [
-  ['s1', 'Booking'], ['s2', 'Parties'], ['s3', 'Routing'], ['s4', 'Cargo'],
-  ['s5', 'Payments'], ['s6', 'Containers'], ['s7', 'Contact'],
-];
+$('[data-f="fwd"]').innerHTML = ['', ...D.fwd]
+  .map((name) => `<option ${name === DEFAULTS.fwd ? 'selected' : ''}>${name}</option>`)
+  .join('');
 
-function section(id, number, title, hint, body) {
-  return `
-    <section class="card" id="${id}">
-      <div class="hd"><span class="n">${number}</span><h2>${title}</h2><p>${hint || ''}</p></div>
-      ${body}
-    </section>`;
-}
-
-// Shipper / consignee / notify: name box + address box.
-const party = (key, label) => `
-  <div>
-    ${T(key + 'N', label + ' name', '2,' + LINE, { rows: 2 })}
-    ${T(key + 'A', label + ' address', '5,' + LINE, { rows: 5 })}
-  </div>`;
-
-// A routing row: name (searchable) + code (+ optional extra field).
-const port = (key, label, source, extra) => `
-  <div class="g">
-    ${F(key + 'N', label + ' name', { ac: source, p: 'Type to search...' })}
-    ${F(key + 'C', label + ' code', { l: 5 })}
-    ${extra || ''}
-  </div>`;
-
-$('#main').innerHTML = [
-
-  // 1. Booking
-  section('s1', 1, 'Booking', 'Carrier auto-fills its code and notify parties', `
-    <div class="g">
-      ${F('spx', 'SPX no.', { p: 'SPX-12-05', l: 12 })}
-      ${F('carrier', 'Carrier', { ac: 'car', p: 'Search carrier...' })}
-      ${F('carrierCode', 'Code', { l: 4 })}
-      ${F('booking', 'Booking no.')}
-      ${F('page', 'Page')}
-      ${F('poff', 'P.Off')}
-    </div>
-    <div class="sub">Notify &amp; forwarder</div>
-    <div class="g">
-      ${F('cyNotify', 'CY/CFS notify', { v: '0' })}
-      ${F('n1', 'Notify 1', { v: '0' })}
-      ${F('n2', 'Notify 2', { v: '0' })}
-      ${F('n3', 'Notify 3', { v: '0' })}
-      ${S('fwd', 'Forwarder', ['', ...D.fwd], 'SPX(U)')}
-    </div>
-    <div class="sub">B/L</div>
-    <div class="g">
-      ${F('blPcs', 'BL pcs', { v: '1' })}
-      ${F('waybill', 'Waybill')}
-      ${F('fag', 'Freight as arrange', { v: '1' })}
-      ${F('attach', 'Attach')}
-    </div>`),
-
-  // 2. Parties (+ optional second notify party)
-  section('s2', 2, 'Parties', 'Max 2 lines for names, 5 for addresses (up to 2 notify parties)', `
-    <div class="g g3">
-      ${party('sh', 'Shipper')}
-      ${party('co', 'Consignee')}
-      ${party('nt', 'Notify')}
-    </div>
-    <div id="extraNotify" style="margin-top:12px"></div>
-    <div style="margin-top:10px">
-      <button type="button" class="add" id="addNotify2">+ Add notify 2</button>
-    </div>`),
-
-  // 3. Vessel and routing
-  section('s3', 3, 'Vessel & routing', 'Pick a location and codes fill themselves', `
-    <div class="g">
-      ${F('vessel', 'Vessel', { ac: 'ves', p: 'Search vessel...' })}
-      ${F('vesselCode', 'Vessel code')}
-      ${F('voy', 'Voyage')}
-    </div>
-    <div class="sub">Port of receipt</div>
-    ${port('por', 'POR', 'por', F('porX', 'CY/CFS code', { l: 2 }))}
-    <div class="sub">Port of loading</div>
-    ${port('pol', 'POL', 'pol')}
-    <div class="sub">Port of discharge</div>
-    ${port('pod', 'POD', 'pod')}
-    <div class="sub">Port of delivery</div>
-    ${port('del', 'POD', 'del', F('delX', 'CY/CFS code', { l: 2, v: '51' }))}
-    <div class="sub">Final destination</div>
-    ${port('fd', 'FD', 'fd')}`),
-
-  // 4. SO description (repeater)
-  section('s4', 4, 'SO description', 'Weight, M3, unit code and unit type fill in from the Containers section', `
-    <div class="rep" id="items"></div>
-    <button class="add" id="addItem">+ Add item</button>`),
-
-  // 5. Payments and marks
-  section('s5', 5, 'Payments & marks', 'Totals fill in from the Containers section; HS code is typed by hand', `
-    <div class="g">
-      ${F('tUnits', 'No. units')}
-      ${F('tWeight', 'Weight (KGM)', { ro: 1 })}
-      ${F('tM3', 'M3 (MTQ)', { ro: 1 })}
-      ${F('pUc', 'Unit code', { ro: 1 })}
-      ${F('pUt', 'Unit type', { ro: 1 })}
-      ${F('tHs', 'HS code')}
-      ${F('cQty', 'Container qty')}
-      ${F('cWords', 'Total in words', { c: 'wide' })}
-    </div>
-    <div class="sub">Prepaid &amp; B/L issue</div>
-    <div class="g">
-      ${F('preL', 'Prepaid location', { ac: 'pre' })}
-      ${F('preC', 'Prepaid code', { l: 5 })}
-      ${F('payC', 'Payment code', { l: 1 })}
-      ${F('blL', 'B/L place name', { ac: 'pre' })}
-      ${F('blC', 'B/L issue code', { l: 5 })}
-    </div>
-    <div class="sub">Marks</div>
-    <div class="rep" id="marks"></div>
-    <div style="height:10px"></div>
-    <button class="add" id="addMark">+ Add mark</button>`),
-
-  // 6. Containers (repeater driven by a number)
-  section('s6', 6, 'Containers', 'Enter how many, and one card per container appears', `
-    <div class="ccount">
-      <label class="f">
-        <span>How many containers?</span>
-        <input type="number" id="ccount" min="0" max="${MAX.cons}" value="0" style="text-transform:none">
-      </label>
-      <button id="cm">-</button>
-      <button id="cp">+</button>
-      <span class="chip">Cards are created or removed to match this number.</span>
-    </div>
-    <div class="rep" id="cons"></div>`),
-
-  // 7. Contact and remarks
-  section('s7', 7, 'Contact & remarks', '', `
-    <div class="g">
-      ${F('fax1', 'Fax no. 1')}
-      ${F('fax2', 'Fax no. 2')}
-      ${F('fax3', 'Fax no. 3')}
-    </div>
-    <div class="g g3" style="margin-top:12px">
-      ${T('mail', "Shipper's mail address", '3,70', { rows: 2 })}
-      ${T('rem', 'Remarks', '10,35', { rows: 4 })}
-    </div>`),
-
-].join('');
+$('#ccount').max = MAX.cons;
 
 
-/* ---------- Notify 2 (optional second notify party) ---------- */
+/* ---------- Notify 2 (optional second notify party, added by the button) ---------- */
 
 const hasNotify2 = () => !!$('#notify2Box');
 
@@ -328,9 +203,10 @@ document.addEventListener('click', (e) => {
 
 /* ==========================================================================
    4. Section navigation (top bar links highlight while scrolling)
+   The links are written in container.html; the section ids are read from them.
    ========================================================================== */
 
-$('#nav').innerHTML = SECTIONS.map(([id, name]) => `<a href="#${id}">${name}</a>`).join('');
+const SECTIONS = $$('#nav a').map((a) => a.hash.slice(1));
 
 // Highlight one link in the top bar.
 function setActiveLink(id) {
@@ -343,12 +219,12 @@ function setActiveLink(id) {
 function updateActiveLink() {
   const barHeight = $('header').offsetHeight + 24;
   const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-  let activeId = SECTIONS[0][0];
+  let activeId = SECTIONS[0];
 
   if (atBottom) {
-    activeId = SECTIONS[SECTIONS.length - 1][0];
+    activeId = SECTIONS[SECTIONS.length - 1];
   } else {
-    SECTIONS.forEach(([id]) => {
+    SECTIONS.forEach((id) => {
       if ($('#' + id).getBoundingClientRect().top <= barHeight) activeId = id;
     });
   }
@@ -913,15 +789,16 @@ function showDrafts() {
   });
 
   openModal('Draft history', wrap, [
-  ['View all drafts', () => { window.location.href = './draft.html'; }, 'left'],   // <-- new
-  ['Save current as draft', () => {
-    list.unshift({ ts: Date.now(), data: collect() });
-    store.set('dr_list', list.slice(0, 50));
-    showDrafts();
-    toast('Draft saved');
-  }, 'pri'],
-  ['Close', closeModal],
-]);
+    ['View all drafts' + (list.length ? ` (${list.length})` : ''),
+      () => { window.location.href = './draft.html'; }, 'left'],
+    ['Save current as draft', () => {
+      list.unshift({ ts: Date.now(), data: collect() });
+      store.set('dr_list', list.slice(0, 50));
+      showDrafts();
+      toast('Draft saved');
+    }, 'pri'],
+    ['Close', closeModal],
+  ]);
 }
 
 $('#bDr').onclick = showDrafts;

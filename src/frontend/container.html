@@ -14,7 +14,9 @@
 
 <body>
 
-  <!-- Sticky top bar: title, section links and action buttons -->
+  <!-- ======================================================================
+       Sticky top bar: title, section links and action buttons
+       ====================================================================== -->
   <header>
 
     <!-- Title -->
@@ -26,8 +28,16 @@
       </div>
     </div>
 
-    <!-- Section links (filled in by app.js) -->
-    <nav id="nav"></nav>
+    <!-- Section links (app.js highlights the one you are scrolling over) -->
+    <nav id="nav">
+      <a href="#s1">Booking</a>
+      <a href="#s2">Parties</a>
+      <a href="#s3">Routing</a>
+      <a href="#s4">Cargo</a>
+      <a href="#s5">Payments</a>
+      <a href="#s6">Containers</a>
+      <a href="#s7">Contact</a>
+    </nav>
 
     <!-- Actions -->
     <div class="acts">
@@ -42,13 +52,207 @@
 
   </header>
 
-  <!-- Form sections (built by app.js into this element) -->
-  <main id="main"></main>
+
+  <!-- ======================================================================
+       Form sections
+
+       Every field has data-f="key" (app.js reads and fills fields by that key).
+       data-ac="..."  = autocomplete list the field searches (see SRC in app.js)
+       data-lim="L,C" = multi-line box limit: max L lines of C characters
+                        (35 = LINE in app.js; keep the two in sync)
+       disabled       = auto-filled from the Containers section
+       ====================================================================== -->
+  <main id="main">
+
+    <!-- 1. Booking -->
+    <section class="card" id="s1">
+      <div class="hd"><span class="n">1</span><h2>Booking</h2><p>Carrier auto-fills its code and notify parties</p></div>
+
+      <div class="g">
+        <label class="f"><span>SPX no.</span><div class="ib"><input data-f="spx" value="" placeholder="SPX-12-05" maxlength="12" autocomplete="off"></div></label>
+        <label class="f"><span>Carrier</span><div class="ib"><input data-f="carrier" class="ac" data-ac="car" value="" placeholder="Search carrier..." autocomplete="off"></div></label>
+        <label class="f"><span>Code</span><div class="ib"><input data-f="carrierCode" value="" placeholder="" maxlength="4" autocomplete="off"></div></label>
+        <label class="f"><span>Booking no.</span><div class="ib"><input data-f="booking" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Page</span><div class="ib"><input data-f="page" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>P.Off</span><div class="ib"><input data-f="poff" value="" placeholder="" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Notify &amp; forwarder</div>
+      <div class="g">
+        <label class="f"><span>CY/CFS notify</span><div class="ib"><input data-f="cyNotify" value="0" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Notify 1</span><div class="ib"><input data-f="n1" value="0" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Notify 2</span><div class="ib"><input data-f="n2" value="0" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Notify 3</span><div class="ib"><input data-f="n3" value="0" placeholder="" autocomplete="off"></div></label>
+        <!-- Forwarder choices come from data.js (D.fwd): app.js fills the options at start-up -->
+        <label class="f"><span>Forwarder</span><select data-f="fwd"></select></label>
+      </div>
+
+      <div class="sub">B/L</div>
+      <div class="g">
+        <label class="f"><span>BL pcs</span><div class="ib"><input data-f="blPcs" value="1" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Waybill</span><div class="ib"><input data-f="waybill" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Freight as arrange</span><div class="ib"><input data-f="fag" value="1" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Attach</span><div class="ib"><input data-f="attach" value="" placeholder="" autocomplete="off"></div></label>
+      </div>
+    </section>
+
+
+    <!-- 2. Parties (+ optional second notify party) -->
+    <section class="card" id="s2">
+      <div class="hd"><span class="n">2</span><h2>Parties</h2><p>Max 2 lines for names, 5 for addresses (up to 2 notify parties)</p></div>
+
+      <div class="g g3">
+        <div>
+          <label class="f"><span>Shipper name</span><textarea data-f="shN" data-lim="2,35" rows="2" spellcheck="false"></textarea><span class="cnt"></span></label>
+          <label class="f"><span>Shipper address</span><textarea data-f="shA" data-lim="5,35" rows="5" spellcheck="false"></textarea><span class="cnt"></span></label>
+        </div>
+        <div>
+          <label class="f"><span>Consignee name</span><textarea data-f="coN" data-lim="2,35" rows="2" spellcheck="false"></textarea><span class="cnt"></span></label>
+          <label class="f"><span>Consignee address</span><textarea data-f="coA" data-lim="5,35" rows="5" spellcheck="false"></textarea><span class="cnt"></span></label>
+        </div>
+        <div>
+          <label class="f"><span>Notify name</span><textarea data-f="ntN" data-lim="2,35" rows="2" spellcheck="false"></textarea><span class="cnt"></span></label>
+          <label class="f"><span>Notify address</span><textarea data-f="ntA" data-lim="5,35" rows="5" spellcheck="false"></textarea><span class="cnt"></span></label>
+        </div>
+      </div>
+
+      <!-- The Notify 2 box is added here by the button below (see addNotify2 in app.js) -->
+      <div id="extraNotify" style="margin-top:12px"></div>
+      <div style="margin-top:10px">
+        <button type="button" class="add" id="addNotify2">+ Add notify 2</button>
+      </div>
+    </section>
+
+
+    <!-- 3. Vessel and routing -->
+    <section class="card" id="s3">
+      <div class="hd"><span class="n">3</span><h2>Vessel &amp; routing</h2><p>Pick a location and codes fill themselves</p></div>
+
+      <div class="g">
+        <label class="f"><span>Vessel</span><div class="ib"><input data-f="vessel" class="ac" data-ac="ves" value="" placeholder="Search vessel..." autocomplete="off"></div></label>
+        <label class="f"><span>Vessel code</span><div class="ib"><input data-f="vesselCode" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Voyage</span><div class="ib"><input data-f="voy" value="" placeholder="" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Port of receipt</div>
+      <div class="g">
+        <label class="f"><span>POR name</span><div class="ib"><input data-f="porN" class="ac" data-ac="por" value="" placeholder="Type to search..." autocomplete="off"></div></label>
+        <label class="f"><span>POR code</span><div class="ib"><input data-f="porC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+        <label class="f"><span>CY/CFS code</span><div class="ib"><input data-f="porX" value="" placeholder="" maxlength="2" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Port of loading</div>
+      <div class="g">
+        <label class="f"><span>POL name</span><div class="ib"><input data-f="polN" class="ac" data-ac="pol" value="" placeholder="Type to search..." autocomplete="off"></div></label>
+        <label class="f"><span>POL code</span><div class="ib"><input data-f="polC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Port of discharge</div>
+      <div class="g">
+        <label class="f"><span>POD name</span><div class="ib"><input data-f="podN" class="ac" data-ac="pod" value="" placeholder="Type to search..." autocomplete="off"></div></label>
+        <label class="f"><span>POD code</span><div class="ib"><input data-f="podC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Port of delivery</div>
+      <div class="g">
+        <label class="f"><span>POD name</span><div class="ib"><input data-f="delN" class="ac" data-ac="del" value="" placeholder="Type to search..." autocomplete="off"></div></label>
+        <label class="f"><span>POD code</span><div class="ib"><input data-f="delC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+        <label class="f"><span>CY/CFS code</span><div class="ib"><input data-f="delX" value="51" placeholder="" maxlength="2" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Final destination</div>
+      <div class="g">
+        <label class="f"><span>FD name</span><div class="ib"><input data-f="fdN" class="ac" data-ac="fd" value="" placeholder="Type to search..." autocomplete="off"></div></label>
+        <label class="f"><span>FD code</span><div class="ib"><input data-f="fdC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+      </div>
+    </section>
+
+
+    <!-- 4. SO description (item cards are added by app.js) -->
+    <section class="card" id="s4">
+      <div class="hd"><span class="n">4</span><h2>SO description</h2><p>Weight, M3, unit code and unit type fill in from the Containers section</p></div>
+
+      <div class="rep" id="items"></div>
+      <button class="add" id="addItem">+ Add item</button>
+    </section>
+
+
+    <!-- 5. Payments and marks -->
+    <section class="card" id="s5">
+      <div class="hd"><span class="n">5</span><h2>Payments &amp; marks</h2><p>Totals fill in from the Containers section; HS code is typed by hand</p></div>
+
+      <div class="g">
+        <label class="f"><span>No. units</span><div class="ib"><input data-f="tUnits" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Weight (KGM)</span><div class="ib"><input data-f="tWeight" disabled value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>M3 (MTQ)</span><div class="ib"><input data-f="tM3" disabled value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Unit code</span><div class="ib"><input data-f="pUc" disabled value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Unit type</span><div class="ib"><input data-f="pUt" disabled value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>HS code</span><div class="ib"><input data-f="tHs" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Container qty</span><div class="ib"><input data-f="cQty" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f wide"><span>Total in words</span><div class="ib"><input data-f="cWords" value="" placeholder="" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Prepaid &amp; B/L issue</div>
+      <div class="g">
+        <label class="f"><span>Prepaid location</span><div class="ib"><input data-f="preL" class="ac" data-ac="pre" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Prepaid code</span><div class="ib"><input data-f="preC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+        <label class="f"><span>Payment code</span><div class="ib"><input data-f="payC" value="" placeholder="" maxlength="1" autocomplete="off"></div></label>
+        <label class="f"><span>B/L place name</span><div class="ib"><input data-f="blL" class="ac" data-ac="pre" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>B/L issue code</span><div class="ib"><input data-f="blC" value="" placeholder="" maxlength="5" autocomplete="off"></div></label>
+      </div>
+
+      <div class="sub">Marks</div>
+      <!-- Mark cards are added by app.js -->
+      <div class="rep" id="marks"></div>
+      <div style="height:10px"></div>
+      <button class="add" id="addMark">+ Add mark</button>
+    </section>
+
+
+    <!-- 6. Containers (one card per container, added by app.js from this number) -->
+    <section class="card" id="s6">
+      <div class="hd"><span class="n">6</span><h2>Containers</h2><p>Enter how many, and one card per container appears</p></div>
+
+      <div class="ccount">
+        <label class="f">
+          <span>How many containers?</span>
+          <!-- max is set from MAX.cons in app.js -->
+          <input type="number" id="ccount" min="0" value="0" style="text-transform:none">
+        </label>
+        <button id="cm">-</button>
+        <button id="cp">+</button>
+        <span class="chip">Cards are created or removed to match this number.</span>
+      </div>
+      <div class="rep" id="cons"></div>
+    </section>
+
+
+    <!-- 7. Contact and remarks -->
+    <section class="card" id="s7">
+      <div class="hd"><span class="n">7</span><h2>Contact &amp; remarks</h2><p></p></div>
+
+      <div class="g">
+        <label class="f"><span>Fax no. 1</span><div class="ib"><input data-f="fax1" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Fax no. 2</span><div class="ib"><input data-f="fax2" value="" placeholder="" autocomplete="off"></div></label>
+        <label class="f"><span>Fax no. 3</span><div class="ib"><input data-f="fax3" value="" placeholder="" autocomplete="off"></div></label>
+      </div>
+      <div class="g g3" style="margin-top:12px">
+        <label class="f"><span>Shipper's mail address</span><textarea data-f="mail" data-lim="3,70" rows="2" spellcheck="false"></textarea><span class="cnt"></span></label>
+        <label class="f"><span>Remarks</span><textarea data-f="rem" data-lim="10,35" rows="4" spellcheck="false"></textarea><span class="cnt"></span></label>
+      </div>
+    </section>
+
+  </main>
+
+
+  <!-- ======================================================================
+       Shared UI pieces
+       ====================================================================== -->
 
   <!-- Autocomplete suggestion list (carrier, ports, vessels, locations) -->
   <div id="acd"></div>
 
-  <!-- Dialog used by Drafts, Clear, Validate and Process -->
+  <!-- Dialog used by Drafts, Clear, Validate and Process (content added by app.js) -->
   <div class="ov" id="ov">
     <div class="md">
       <h3 id="mt"></h3>
@@ -59,6 +263,7 @@
 
   <!-- Short message at the bottom of the screen -->
   <div id="toast"></div>
+
 
   <!-- Scripts (order matters: data first, then the app) -->
   <script src="data.js"></script>
