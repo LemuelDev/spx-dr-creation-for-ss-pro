@@ -1,11 +1,10 @@
-const fs = require("fs");
 const fsp = require("fs/promises");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const ExcelJS = require("exceljs");
-const archiverModule = require("archiver");
+const JSZip = require("jszip");
 
 const ivsiMap = require("../services/ivsiMap");
 const { ACL_RORO_MAP } = require("../services/aclRoroMap");
@@ -13,16 +12,28 @@ const { ACL_RORO_MAP } = require("../services/aclRoroMap");
 const execFileAsync = promisify(execFile);
 const MAX_LINE_CHARS = 35;
 
-function createZipArchive(format = "zip", options = { zlib: { level: 6 } }) {
-  if (typeof archiverModule === "function") return archiverModule(format, options);
-  if (archiverModule && typeof archiverModule.create === "function") {
-    return archiverModule.create(format, options);
-  }
-  if (archiverModule && typeof archiverModule.default === "function") {
-    return archiverModule.default(format, options);
-  }
-  throw new Error("Unable to initialize 'archiver'. Check `npm install archiver`.");
-}
+const NUMBER_WORDS = {
+  1: "ONE",
+  2: "TWO",
+  3: "THREE",
+  4: "FOUR",
+  5: "FIVE",
+  6: "SIX",
+  7: "SEVEN",
+  8: "EIGHT",
+  9: "NINE",
+  10: "TEN",
+  11: "ELEVEN",
+  12: "TWELVE",
+  13: "THIRTEEN",
+  14: "FOURTEEN",
+  15: "FIFTEEN",
+  16: "SIXTEEN",
+  17: "SEVENTEEN",
+  18: "EIGHTEEN",
+  19: "NINETEEN",
+  20: "TWENTY",
+};
 
 function sanitizeAscii(value) {
   if (value === null || value === undefined) return "";
@@ -42,6 +53,7 @@ function sanitizeAscii(value) {
     .replace(/[–—]/g, "-")
     .replace(/[^\x20-\x7E]/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/\s*:\s*$/g, "")
     .trim()
     .toUpperCase();
 }
@@ -61,6 +73,15 @@ function normalizeValue(val, { keepDecimals = null, keepAsString = true } = {}) 
     }
   }
   return str;
+}
+
+function formatUnitsInWords(noUnits, unitType = "UNIT") {
+  const n = parseInt(String(noUnits || "").trim(), 10);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const word = NUMBER_WORDS[n] || String(n);
+  const cleanType = sanitizeAscii(unitType) || "UNIT";
+  const label = cleanType === "PACKAGES" ? "PACKAGE(S)" : "UNIT(S)";
+  return `${word} (${n}) ${label} ONLY`;
 }
 
 function toLinesMaxChars(input, maxLines, maxLen = MAX_LINE_CHARS) {
@@ -92,20 +113,13 @@ function toLinesMaxChars(input, maxLines, maxLen = MAX_LINE_CHARS) {
       lines[lineIdx] = `${current} ${token}`;
     } else {
       lineIdx++;
-      if (lineIdx < maxLines) lines[lineIdx] = token;
+      if (lineIdx < maxLines) {
+        lines[lineIdx] = token;
+      }
     }
   }
 
   return lines;
-}
-
-function pad35Lines(lines, expectedCount) {
-  let out = "";
-  for (let i = 0; i < expectedCount; i++) {
-    const line = String(lines[i] || "").slice(0, MAX_LINE_CHARS);
-    out += line.padEnd(MAX_LINE_CHARS, " ");
-  }
-  return out;
 }
 
 function vbsStr(val) {
@@ -119,9 +133,88 @@ function getCellText(worksheet, colLetter, rowNumber) {
   return sanitizeAscii(cell.value);
 }
 
-/**
- * Extracts data from the BASE sheet of an IVSI workbook using ivsiMap.js.
- */
+function resolveCarrierCoord(map) {
+  return (
+    map?.topBookings?.carrierName ||
+    map?.topBookings?.carrier ||
+    map?.carrierName ||
+    map?.carrier ||
+    null
+  );
+}
+
+function resolveZipOutPath(input) {
+  if (typeof input === "string" && input.trim()) {
+    return path.resolve(input.trim());
+  }
+  if (input && typeof input === "object") {
+    const candidate = input.zipOutPath || input.outPath || input.zipPath;
+    if (typeof candidate === "string" && candidate.trim()) {
+      return path.resolve(candidate.trim());
+    }
+  }
+  throw new TypeError(
+    `Expected zipOutPath to be a non-empty string, received: ${typeof input} (${JSON.stringify(input)})`
+  );
+}
+
+function countChassisUnits(worksheet, fallbackBlPcs = "") {
+  let count = 0;
+  const maxRow = worksheet.rowCount || 2;
+
+  for (let r = 2; r <= maxRow; r++) {
+    const val = getCellText(worksheet, "D", r);
+    if (!val) continue;
+    if (/^(CHASSIS\s*NO\.?|CHASSIS)$/i.test(val)) continue;
+    count++;
+  }
+
+  if (count > 0) return String(count);
+  const fallback = String(fallbackBlPcs || "").trim();
+  return fallback || "1";
+}
+
+function parseVesselAndVoyage(rawVessel = "", explicitVoyage = "") {
+  const clean = sanitizeAscii(rawVessel);
+  const explicitVoy = sanitizeAscii(explicitVoyage);
+
+  if (!clean) {
+    return { vesselName: "", voyageNo: explicitVoy };
+  }
+
+  const match = clean.match(/^(.*?)\s*\bV\s*-\s*([A-Z0-9_-]+)$/i);
+  if (match) {
+    return {
+      vesselName: sanitizeAscii(match[1]),
+      voyageNo: explicitVoy || sanitizeAscii(match[2]),
+    };
+  }
+
+  return {
+    vesselName: clean,
+    voyageNo: explicitVoy,
+  };
+}
+
+function toSixDigitHsCode(rawHsCode) {
+  if (rawHsCode === null || rawHsCode === undefined) return "";
+  const digitsOnly = sanitizeAscii(rawHsCode).replace(/\D+/g, "");
+  if (!digitsOnly) return "";
+  return digitsOnly.slice(0, 6);
+}
+
+function extractHsCode(ws, dataRow, descriptionLines) {
+  if (ivsiMap.hsCode) {
+    const direct = getCellText(ws, ivsiMap.hsCode, dataRow);
+    const formattedDirect = toSixDigitHsCode(direct);
+    if (formattedDirect) return formattedDirect;
+  }
+
+  const joinedDesc = (descriptionLines || []).join(" ");
+  const match = joinedDesc.match(/\bH\.?\s*S\.?\s*CODE\s*[:\-]?\s*([0-9.\-]+)/i);
+  return match ? toSixDigitHsCode(match[1]) : "";
+}
+
 async function extractFromBaseSheet(filePath) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(filePath);
@@ -152,8 +245,7 @@ async function extractFromBaseSheet(filePath) {
     }
   }
 
-  const readCols = (cols) =>
-    (cols || []).map((col) => getCellText(ws, col, dataRow));
+  const readCols = (cols) => (cols || []).map((col) => getCellText(ws, col, dataRow));
 
   const rawShipper = readCols(ivsiMap.shipper);
   const rawConsignee = readCols(ivsiMap.consignee);
@@ -161,19 +253,62 @@ async function extractFromBaseSheet(filePath) {
   const rawDescription = readCols(ivsiMap.description);
   const rawMark1 = readCols(ivsiMap.mark1);
 
-  return {
+  const bookingNo = getCellText(ws, ivsiMap.bookingNumber, dataRow);
+  const blPcs = getCellText(ws, ivsiMap.blCopies, dataRow);
+  const innerCargo = ivsiMap.innerCargo
+    ? getCellText(ws, ivsiMap.innerCargo, dataRow)
+    : "";
+
+  const hasInnerCargo = Boolean(innerCargo);
+  const unitCode = hasInnerCargo ? "PK" : "NE";
+  const unitType = hasInnerCargo ? "PACKAGES" : "UNIT";
+  const noUnits = countChassisUnits(ws, blPcs);
+  const totalInWords = formatUnitsInWords(noUnits, unitType);
+
+  const localVessel = ivsiMap.localVessel
+    ? getCellText(ws, ivsiMap.localVessel, dataRow)
+    : "";
+  const oceanVessel = ivsiMap.oceanVessel
+    ? getCellText(ws, ivsiMap.oceanVessel, dataRow)
+    : "";
+  const explicitVoyage = ivsiMap.voyage
+    ? getCellText(ws, ivsiMap.voyage, dataRow)
+    : "";
+  const { vesselName, voyageNo } = parseVesselAndVoyage(
+    oceanVessel || localVessel,
+    explicitVoyage
+  );
+  const hsCode = extractHsCode(ws, dataRow, rawDescription);
+
+  const blIssuePlace = ivsiMap.blIssue
+    ? getCellText(ws, ivsiMap.blIssue, dataRow)
+    : "";
+  const blPaymentPlace = ivsiMap.blPayment
+    ? getCellText(ws, ivsiMap.blPayment, dataRow)
+    : "";
+
+  const record = {
     sourceFileName: path.parse(filePath).name,
-    bookingNo: getCellText(ws, ivsiMap.bookingNumber, dataRow),
+    dataRow,
+    bookingNo,
     invoiceNo: getCellText(ws, ivsiMap.invoiceNumber, dataRow),
-    vessel:
-      getCellText(ws, ivsiMap.oceanVessel, dataRow) ||
-      getCellText(ws, ivsiMap.localVessel, dataRow),
+    vessel: vesselName,
+    vesselCode: localVessel && localVessel !== vesselName ? localVessel : "",
+    voyage: voyageNo,
+    hsCode,
     polCode: getCellText(ws, ivsiMap.portOfLoading, dataRow),
     porName: getCellText(ws, ivsiMap.from, dataRow),
     podCode: getCellText(ws, ivsiMap.portOfDischarge, dataRow),
     podName: getCellText(ws, ivsiMap.forTranshipTo, dataRow),
     fdCode: getCellText(ws, ivsiMap.finalDestination, dataRow),
-    blPcs: getCellText(ws, ivsiMap.blCopies, dataRow),
+    blPcs,
+    blIssuePlace,
+    blPaymentPlace,
+    innerCargo,
+    noUnits,
+    totalInWords,
+    unitCode,
+    unitType,
     weight: getCellText(ws, ivsiMap.weight, dataRow),
     m3: getCellText(ws, ivsiMap.m3, dataRow),
     lwh: getCellText(ws, ivsiMap.lwh, dataRow),
@@ -187,42 +322,112 @@ async function extractFromBaseSheet(filePath) {
     item1Lines: toLinesMaxChars(rawDescription, 25),
     mark1Lines: toLinesMaxChars(rawMark1, 20),
   };
+
+  console.log(`[RORO Extracted ${record.sourceFileName} @ row ${dataRow}]:`, {
+    bookingNo: record.bookingNo,
+    vessel: record.vessel,
+    vesselCode: record.vesselCode,
+    voyage: record.voyage,
+    polCode: record.polCode,
+    porName: record.porName,
+    podCode: record.podCode,
+    podName: record.podName,
+    blPaymentPlace: record.blPaymentPlace,
+    blIssuePlace: record.blIssuePlace,
+    hsCode: record.hsCode,
+    noUnits: record.noUnits,
+    totalInWords: record.totalInWords,
+    unitCode: record.unitCode,
+    unitType: record.unitType,
+  });
+
+  return record;
 }
 
-/**
- * Builds both ACL01 cell writes and the exact concatenated OUTPUT cells
- * that ShipperConsgineeNotify / ItemOne / ItemTwo / ItemThree / MarkOne created.
- */
-function buildAclRoroCellUpdates(record) {
+function buildAclRoroCellUpdates(record, carrierName = "") {
   const aclCells = [];
   const pushAcl = (coord, val, opts = {}) => {
     if (!coord) return;
-    const addr = coord.split(":")[0]; // top-left cell if merged range
+    const addr = coord.split(":")[0];
     const cleaned = normalizeValue(val, opts);
     if (cleaned !== "") {
       aclCells.push({ addr, value: cleaned });
     }
   };
 
-  // Top Bookings
-  pushAcl(ACL_RORO_MAP.topBookings.bookingNoRange, record.bookingNo, { keepAsString: true });
-  pushAcl(ACL_RORO_MAP.topBookings.blPcs, record.blPcs, { keepAsString: false });
+  const carrierCoord = resolveCarrierCoord(ACL_RORO_MAP);
+  if (carrierCoord && carrierName) {
+    pushAcl(carrierCoord, carrierName, { keepAsString: true });
+  }
 
-  // Vessel Details
+  pushAcl(ACL_RORO_MAP.topBookings.bookingNoRange, record.bookingNo, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.topBookings.blPcs, record.blPcs, {
+    keepAsString: false,
+  });
+
   pushAcl(ACL_RORO_MAP.vesselDetails.vessel, record.vessel);
+  pushAcl(ACL_RORO_MAP.vesselDetails.code, record.vesselCode);
+  pushAcl(ACL_RORO_MAP.vesselDetails.voy, record.voyage);
   pushAcl(ACL_RORO_MAP.vesselDetails.polCode, record.polCode);
   pushAcl(ACL_RORO_MAP.vesselDetails.porName, record.porName);
   pushAcl(ACL_RORO_MAP.vesselDetails.podCode, record.podCode);
   pushAcl(ACL_RORO_MAP.vesselDetails.podName, record.podName);
   pushAcl(ACL_RORO_MAP.vesselDetails.fdCode, record.fdCode);
 
-  // Item 1 Details & Payments
-  pushAcl(ACL_RORO_MAP.itemDetails.item1.weight, record.weight, { keepAsString: false });
+  // Sync E64 (item1.noUnits) with F80 (payments.noOfUnits) and O80 (payments.totalInWords)
+  pushAcl(ACL_RORO_MAP.itemDetails?.item1?.noUnits, record.noUnits, {
+    keepAsString: false,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.noOfUnits, record.noUnits, {
+    keepAsString: false,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.totalInWords, record.totalInWords, {
+    keepAsString: true,
+  });
+
+  pushAcl(ACL_RORO_MAP.itemDetails?.item1?.unitCode, record.unitCode, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.itemDetails?.item1?.unitType, record.unitType, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.itemDetails?.item1?.hsCode, record.hsCode, {
+    keepAsString: true,
+  });
+
+  pushAcl(ACL_RORO_MAP.payments?.noUnits, record.noUnits, {
+    keepAsString: false,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.unitCode, record.unitCode, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.unitType, record.unitType, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.hsCode, record.hsCode, {
+    keepAsString: true,
+  });
+
+  pushAcl(ACL_RORO_MAP.payments?.prepaidLocation, record.blPaymentPlace, {
+    keepAsString: true,
+  });
+  pushAcl(ACL_RORO_MAP.payments?.blPlaceName, record.blIssuePlace, {
+    keepAsString: true,
+  });
+
+  pushAcl(ACL_RORO_MAP.itemDetails.item1.weight, record.weight, {
+    keepAsString: false,
+  });
   pushAcl(ACL_RORO_MAP.itemDetails.item1.m3, record.m3, { keepDecimals: 3 });
-  pushAcl(ACL_RORO_MAP.payments.weight, record.weight, { keepAsString: false });
+  pushAcl(ACL_RORO_MAP.payments.weight, record.weight, {
+    keepAsString: false,
+  });
   pushAcl(ACL_RORO_MAP.payments.m3, record.m3, { keepDecimals: 3 });
 
   const pushColumnRange = (rangeStr, lines) => {
+    if (!rangeStr) return;
     const [startRef, endRef] = rangeStr.split(":");
     const col = startRef.match(/[A-Z]+/)[0];
     const startRow = parseInt(startRef.match(/\d+/)[0], 10);
@@ -233,162 +438,265 @@ function buildAclRoroCellUpdates(record) {
   };
 
   pushColumnRange(ACL_RORO_MAP.parties.shipperNameRange, record.shipperNameLines);
-  pushColumnRange(ACL_RORO_MAP.parties.shipperAddressRange, record.shipperAddressLines);
-  pushColumnRange(ACL_RORO_MAP.parties.consigneeNameRange, record.consigneeNameLines);
-  pushColumnRange(ACL_RORO_MAP.parties.consigneeAddressRange, record.consigneeAddressLines);
+  pushColumnRange(
+    ACL_RORO_MAP.parties.shipperAddressRange,
+    record.shipperAddressLines
+  );
+  pushColumnRange(
+    ACL_RORO_MAP.parties.consigneeNameRange,
+    record.consigneeNameLines
+  );
+  pushColumnRange(
+    ACL_RORO_MAP.parties.consigneeAddressRange,
+    record.consigneeAddressLines
+  );
   pushColumnRange(ACL_RORO_MAP.parties.notifyNameRange, record.notifyNameLines);
-  pushColumnRange(ACL_RORO_MAP.parties.notifyAddressRange, record.notifyAddressLines);
+  pushColumnRange(
+    ACL_RORO_MAP.parties.notifyAddressRange,
+    record.notifyAddressLines
+  );
   pushColumnRange(ACL_RORO_MAP.soDescription.itemNo1Range, record.item1Lines);
   pushColumnRange(ACL_RORO_MAP.marks.mark1Range, record.mark1Lines);
 
-  // Direct replacements for VBA ShipperConsgineeNotify / ItemOne..Three / MarkOne
-  const outputCells = [
-    { addr: "A25", value: pad35Lines(record.shipperNameLines, 2) },
-    { addr: "A26", value: pad35Lines(record.shipperAddressLines, 5) },
-    { addr: "A28", value: pad35Lines(record.consigneeNameLines, 2) },
-    { addr: "A29", value: pad35Lines(record.consigneeAddressLines, 5) },
-    { addr: "A31", value: pad35Lines(record.notifyNameLines, 2) },
-    { addr: "A32", value: pad35Lines(record.notifyAddressLines, 5) },
-    { addr: "A44", value: pad35Lines(record.item1Lines, 25) },
-    { addr: "A104", value: pad35Lines([], 25) },
-    { addr: "A157", value: pad35Lines([], 25) },
-    { addr: "A749", value: pad35Lines(record.mark1Lines, 20) },
-  ];
-
-  return { aclCells, outputCells };
+  return aclCells;
 }
 
-/**
- * Generates a single VBScript (matching CONTAINER's pdfGenerator.js approach)
- * that opens the template ONCE, processes every job in the batch, exports
- * OUTPUT!A1:A870 to .txt and SO to .pdf, and quits cleanly.
- */
-function buildBatchVbScript({ templatePath, jobs }) {
+function buildMinimalBatchVbScript({ templatePath, jobs }) {
   const jobBlocks = jobs
     .map((job, idx) => {
-      const aclLines = job.aclCells
+      const writeLines = job.aclCells
         .map((c) => {
-          const rhs = typeof c.value === "number" ? String(c.value) : vbsStr(c.value);
-          return `SetCellSafe wsAcl, ${vbsStr(c.addr)}, ${rhs}`;
+          const rhs =
+            typeof c.value === "number" && Number.isFinite(c.value)
+              ? String(c.value)
+              : vbsStr(c.value);
+          return `  SetCell wsAcl, ${vbsStr(c.addr)}, ${rhs}`;
         })
         .join("\r\n");
 
-      const outLines = job.outputCells
-        .map((c) => `wsOut.Range(${vbsStr(c.addr)}).Value = ${vbsStr(c.value)}`)
-        .join("\r\n");
-
       return `
-' --- JOB ${idx + 1}: ${job.baseName} ---
-ClearInputRanges wsAcl
-${aclLines}
-${outLines}
+  ' --- JOB ${idx + 1}: ${job.baseName} ---
+  curJob = ${vbsStr(job.baseName)}
+  ClearInputs wsAcl
+${writeLines}
+  SetCell wsAcl, "AP2", ${vbsStr(job.jobTempDir)}
 
-xl.CalculateFull
+  SnapDropdown wsAcl, "L22"
+  SnapDropdown wsAcl, "L26"
+  SnapDropdown wsAcl, "O80"
+  SnapDropdown wsAcl, "O82"
+  SnapDropdown wsAcl, "O84"
 
-' Export OUTPUT!A1:A870 to TXT (matching CreateTextFile macro)
-Set stream = fso.CreateTextFile(${vbsStr(job.txtPath)}, True, False)
-For rowIdx = 1 To 870
-  stream.WriteLine CStr(wsOut.Range("A" & rowIdx).Value & "")
-Next
-stream.Close
-Set stream = Nothing
+  wsAcl.Activate
+  xl.CalculateFull
 
-' Export SO sheet to PDF (0 = xlTypePDF)
-wsSO.ExportAsFixedFormat 0, ${vbsStr(job.pdfPath)}, 0, True, False, , , False
+  xl.Run wbRef & "!ShipperConsgineeNotify"
+  xl.Run wbRef & "!ItemOne"
+  xl.Run wbRef & "!ItemTwo"
+  xl.Run wbRef & "!ItemThree"
+  xl.Run wbRef & "!MarkOne"
+
+  SnapDropdown wsAcl, "O80"
+  SnapDropdown wsAcl, "O82"
+  SnapDropdown wsAcl, "O84"
+  xl.CalculateFull
+  xl.Run wbRef & "!CreateTextFile"
+
+  If Err.Number <> 0 Then
+    WScript.Echo "JOB_ERROR [" & curJob & "]: (" & Err.Number & ") " & Err.Description
+    wb.Close False
+    xl.Quit
+    WScript.Quit 1
+  End If
 `;
     })
     .join("\r\n");
 
   return `Option Explicit
 
-Dim xl, wb, wsAcl, wsOut, wsSO, fso, stream, rowIdx
+Dim xl, wb, wbRef, wsAcl, curJob
 
-Sub SetCellSafe(ws, addr, val)
+Sub SetCell(ByVal ws, ByVal addr, ByVal cellVal)
   Dim rng
   Set rng = ws.Range(addr)
   If rng.MergeCells Then
-    rng.MergeArea.Cells(1, 1).Value = val
+    rng.MergeArea.Cells(1, 1).Value = cellVal
   Else
-    rng.Value = val
+    rng.Value = cellVal
   End If
 End Sub
 
-Sub ClearRangeSafe(ws, rangeAddr)
-  Dim rng, c, topLeft
+Sub ClearRange(ByVal ws, ByVal rangeAddr)
+  Dim rng, cellItem, topLeft
   Set rng = ws.Range(rangeAddr)
-  For Each c In rng.Cells
-    If c.MergeCells Then
-      Set topLeft = c.MergeArea.Cells(1, 1)
-      If c.Address = topLeft.Address Then topLeft.Value = Empty
+  For Each cellItem In rng.Cells
+    If cellItem.MergeCells Then
+      Set topLeft = cellItem.MergeArea.Cells(1, 1)
+      If cellItem.Address = topLeft.Address Then topLeft.Value = Empty
     Else
-      c.Value = Empty
+      cellItem.Value = Empty
     End If
   Next
 End Sub
 
-Sub ClearInputRanges(ws)
-  Dim ranges, r
-  ranges = Array( _
-    "V4", "D8", "F20", "E22", "L22", "E26", "L26", "E30", _
-    "E62:E68", "D70", "D72", "F76", "M76", "R76", "D78", "L78", "U78", _
-    "B11:B12", "B14:B18", "B36:B60", "B90:B109", _
-    "N11:N12", "N14:N18", "N36:N60", "N90:N109", _
-    "Z11:Z12", "Z14:Z18", "Z36:Z60", "Z90:Z109" _
-  )
-  For Each r In ranges
-    ClearRangeSafe ws, r
+Function NormalizeMatchText(ByVal txt)
+  Dim s
+  s = UCase(Trim(CStr(txt)))
+  s = Replace(s, vbCr, " ")
+  s = Replace(s, vbLf, " ")
+  Do While InStr(s, "  ") > 0
+    s = Replace(s, "  ", " ")
+  Loop
+  NormalizeMatchText = s
+End Function
+
+Function MatchTextAgainstValue(ByVal rawVal, ByVal candidateVal)
+  Dim target, normTarget, cand, normCand
+  MatchTextAgainstValue = ""
+  target = Trim(CStr(rawVal))
+  cand = Trim(CStr(candidateVal))
+  If target = "" Or cand = "" Then Exit Function
+
+  normTarget = NormalizeMatchText(target)
+  normCand = NormalizeMatchText(cand)
+
+  If normCand = normTarget Then
+    MatchTextAgainstValue = cand
+  ElseIf InStr(1, normCand, normTarget, vbTextCompare) = 1 Or _
+         InStr(1, normTarget, normCand, vbTextCompare) = 1 Then
+    MatchTextAgainstValue = cand
+  End If
+End Function
+
+Sub SnapDropdown(ByVal ws, ByVal addr)
+  Dim rng, f1, cleanFormula, parts, partItem, matched, curVal, bangPos, sheetPart, addrPart, refSheet, refRange, cellItem
+  Set rng = ws.Range(addr)
+  If rng.MergeCells Then Set rng = rng.MergeArea.Cells(1, 1)
+
+  If rng.HasFormula Then Exit Sub
+
+  curVal = Trim(CStr(rng.Value))
+  If curVal = "" Then Exit Sub
+
+  On Error Resume Next
+  f1 = ""
+  f1 = rng.Validation.Formula1
+
+  If f1 = "" Then Exit Sub
+
+  cleanFormula = Trim(f1)
+  matched = ""
+
+  If Left(cleanFormula, 1) = "=" Then
+    cleanFormula = Mid(cleanFormula, 2)
+    bangPos = InStrRev(cleanFormula, "!")
+    If bangPos > 0 Then
+      sheetPart = Replace(Left(cleanFormula, bangPos - 1), "'", "")
+      addrPart = Mid(cleanFormula, bangPos + 1)
+      Set refSheet = ws.Parent.Worksheets(sheetPart)
+      If Not refSheet Is Nothing Then
+        Set refRange = refSheet.Range(addrPart)
+      End If
+    Else
+      Set refRange = ws.Range(cleanFormula)
+    End If
+
+    If Not refRange Is Nothing Then
+      For Each cellItem In refRange.Cells
+        If NormalizeMatchText(cellItem.Value) = NormalizeMatchText(curVal) Then
+          rng.Value = Trim(CStr(cellItem.Value))
+          Exit Sub
+        End If
+      Next
+      For Each cellItem In refRange.Cells
+        matched = MatchTextAgainstValue(curVal, cellItem.Value)
+        If matched <> "" Then
+          rng.Value = matched
+          Exit Sub
+        End If
+      Next
+    End If
+  Else
+    cleanFormula = Replace(cleanFormula, """", "")
+    cleanFormula = Replace(cleanFormula, ";", ",")
+    parts = Split(cleanFormula, ",")
+    For Each partItem In parts
+      If NormalizeMatchText(partItem) = NormalizeMatchText(curVal) Then
+        rng.Value = Trim(CStr(partItem))
+        Exit Sub
+      End If
+    Next
+    For Each partItem In parts
+      matched = MatchTextAgainstValue(curVal, partItem)
+      If matched <> "" Then
+        rng.Value = matched
+        Exit Sub
+      End If
+    Next
+  End If
+End Sub
+
+Sub ClearInputs(ByVal ws)
+  Dim ranges, rItem
+  ranges = Array("V4", "D8", "F20", "E22", "L22", "E26", "L26", "E30", "E62:E68", "D70", "D72", "F76", "M76", "R76", "D78", "L78", "U78", "B11:B12", "B14:B18", "B36:B60", "B90:B109", "N11:N12", "N14:N18", "N36:N60", "N90:N109", "Z11:Z12", "Z14:Z18", "Z36:Z60", "Z90:Z109")
+  For Each rItem In ranges
+    ClearRange ws, rItem
   Next
 End Sub
 
-Set fso = CreateObject("Scripting.FileSystemObject")
+On Error Resume Next
+
 Set xl = CreateObject("Excel.Application")
 xl.Visible = False
 xl.DisplayAlerts = False
 xl.EnableEvents = False
 
-On Error Resume Next
-xl.ScreenUpdating = False
-On Error GoTo 0
-
 Set wb = xl.Workbooks.Open(${vbsStr(templatePath)}, False, True)
+If Err.Number <> 0 Then
+  WScript.Echo "OPEN_ERROR: (" & Err.Number & ") " & Err.Description
+  xl.Quit
+  WScript.Quit 1
+End If
+
+wbRef = "'" & wb.Name & "'"
 Set wsAcl = wb.Worksheets("ACL01")
-Set wsOut = wb.Worksheets("OUTPUT")
-Set wsSO = wb.Worksheets("SO")
 
 ${jobBlocks}
 
 wb.Close False
 xl.Quit
 
-Set wsSO = Nothing
-Set wsOut = Nothing
 Set wsAcl = Nothing
 Set wb = Nothing
 Set xl = Nothing
-Set fso = Nothing
 `;
 }
 
-async function createOutputZip(stagedFiles, zipOutPath) {
-  await fsp.mkdir(path.dirname(zipOutPath), { recursive: true });
+async function createOutputZip(stagedFiles, zipOutPathArg) {
+  const resolvedZipPath = resolveZipOutPath(zipOutPathArg);
+  await fsp.mkdir(path.dirname(resolvedZipPath), { recursive: true });
 
-  return new Promise((resolve, reject) => {
-    const output = fs.createWriteStream(zipOutPath);
-    const archive = createZipArchive("zip", { zlib: { level: 6 } });
+  const zip = new JSZip();
+  const pdfFolder = zip.folder("PDF");
+  const txtFolder = zip.folder("TXT");
 
-    output.on("close", () => resolve(zipOutPath));
-    output.on("error", (err) => reject(err));
-    archive.on("error", (err) => reject(err));
+  for (const item of stagedFiles) {
+    const [pdfBuf, txtBuf] = await Promise.all([
+      fsp.readFile(item.pdfSourcePath),
+      fsp.readFile(item.txtSourcePath),
+    ]);
+    pdfFolder.file(`${item.baseName}.pdf`, pdfBuf);
+    txtFolder.file(`${item.baseName}.txt`, txtBuf);
+  }
 
-    archive.pipe(output);
-
-    for (const item of stagedFiles) {
-      archive.file(item.pdfSourcePath, { name: `PDF/${item.baseName}.pdf` });
-      archive.file(item.txtSourcePath, { name: `TXT/${item.baseName}.txt` });
-    }
-
-    archive.finalize();
+  const zipBuffer = await zip.generateAsync({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 6 },
   });
+
+  await fsp.writeFile(resolvedZipPath, zipBuffer);
+  return resolvedZipPath;
 }
 
 class AclRoroGeneratorService {
@@ -397,15 +705,17 @@ class AclRoroGeneratorService {
     this.queue = Promise.resolve();
   }
 
-  processFolder({ inputFolder, zipOutPath }) {
+  processFolder({ inputFolder, zipOutPath, carrierName = "" }) {
+    const resolvedZipOut = resolveZipOutPath(zipOutPath);
     const job = this.queue.then(() =>
-      this._runBatch({ inputFolder, zipOutPath })
+      this._runBatch({ inputFolder, zipOutPath: resolvedZipOut, carrierName })
     );
     this.queue = job.catch(() => {});
     return job;
   }
 
-  async _runBatch({ inputFolder, zipOutPath }) {
+  async _runBatch({ inputFolder, zipOutPath, carrierName = "" }) {
+    const resolvedZipOut = resolveZipOutPath(zipOutPath);
     const entries = await fsp.readdir(inputFolder, { withFileTypes: true });
     const excelFiles = entries
       .filter(
@@ -424,61 +734,86 @@ class AclRoroGeneratorService {
     const vbsPath = path.join(workRoot, "acl_roro_batch.vbs");
 
     try {
+      const cleanCarrier = sanitizeAscii(carrierName);
       const jobs = [];
+
       for (let i = 0; i < excelFiles.length; i++) {
         const record = await extractFromBaseSheet(excelFiles[i]);
-        const { aclCells, outputCells } = buildAclRoroCellUpdates(record);
-        const safeBase = record.sourceFileName.replace(/[<>:"/\\|?*]+/g, "_");
+        const aclCells = buildAclRoroCellUpdates(record, cleanCarrier);
+        const jobTempDir = path.join(workRoot, `job_${i}`);
+        await fsp.mkdir(jobTempDir, { recursive: true });
 
         jobs.push({
           baseName: record.sourceFileName,
-          txtPath: path.join(workRoot, `${i}_${safeBase}.txt`),
-          pdfPath: path.join(workRoot, `${i}_${safeBase}.pdf`),
+          jobTempDir,
           aclCells,
-          outputCells,
         });
       }
 
-      const vbsCode = buildBatchVbScript({
+      const vbsCode = buildMinimalBatchVbScript({
         templatePath: this.templatePath,
         jobs,
       });
       await fsp.writeFile(vbsPath, vbsCode, "utf8");
 
-      await execFileAsync(
+      const { stdout, stderr } = await execFileAsync(
         "cscript.exe",
         ["//NoLogo", vbsPath],
         { windowsHide: true, timeout: 120000 }
       );
 
-      const stagedFiles = jobs.map((job) => {
-        if (!fs.existsSync(job.txtPath) || !fs.existsSync(job.pdfPath)) {
-          throw new Error(`Missing TXT or PDF output for "${job.baseName}"`);
-        }
-        return {
-          baseName: job.baseName,
-          txtSourcePath: job.txtPath,
-          pdfSourcePath: job.pdfPath,
-        };
-      });
+      if (stdout && stdout.trim()) {
+        console.log("[RORO VBS stdout]:\n" + stdout.trim());
+      }
+      if (stderr && stderr.trim()) {
+        console.warn("[RORO VBS stderr]:\n" + stderr.trim());
+      }
 
-      await createOutputZip(stagedFiles, path.resolve(zipOutPath));
+      const stagedFiles = [];
+      for (const job of jobs) {
+        const outEntries = await fsp.readdir(job.jobTempDir);
+        const txtFile = outEntries.find((f) => /\.txt$/i.test(f));
+        const pdfFile = outEntries.find((f) => /\.pdf$/i.test(f));
+
+        if (!txtFile || !pdfFile) {
+          throw new Error(
+            `Missing output for "${job.baseName}" (TXT: ${
+              txtFile ? "OK" : "MISSING"
+            }, PDF: ${pdfFile ? "OK" : "MISSING"})`
+          );
+        }
+
+        stagedFiles.push({
+          baseName: job.baseName,
+          txtSourcePath: path.join(job.jobTempDir, txtFile),
+          pdfSourcePath: path.join(job.jobTempDir, pdfFile),
+        });
+      }
+
+      await createOutputZip(stagedFiles, resolvedZipOut);
 
       return {
-        zipPath: path.resolve(zipOutPath),
+        zipPath: resolvedZipOut,
         processedCount: stagedFiles.length,
         files: stagedFiles.map((s) => s.baseName),
       };
+    } catch (err) {
+      const detail = err?.stdout ? `\n${err.stdout.trim()}` : "";
+      throw new Error(`${err.message}${detail}`);
     } finally {
       await fsp.rm(workRoot, { recursive: true, force: true }).catch(() => {});
     }
   }
 }
 
-// Backward-compatible helper function matching your existing server.js call
-async function processAclRoroFolder({ inputFolder, templatePath, zipOutPath }) {
+async function processAclRoroFolder({
+  inputFolder,
+  templatePath,
+  zipOutPath,
+  carrierName = "",
+}) {
   const service = new AclRoroGeneratorService(templatePath);
-  return service.processFolder({ inputFolder, zipOutPath });
+  return service.processFolder({ inputFolder, zipOutPath, carrierName });
 }
 
 module.exports = {

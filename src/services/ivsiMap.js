@@ -7,7 +7,7 @@ module.exports = {
 
     consignee: ["CC", "CD", "CE", "CF", "CG", "CH"],
 
-    notify: ["CI", "CJ", "CK", "CL"],
+    notify: ["CI", "CJ", "CK", "CL", "CM", "CN"],
 
     localVessel: "AP",
     from: "AS",
@@ -30,7 +30,12 @@ module.exports = {
     m3: "ED",
     lwh: "EC",
 
+    hsCode: "EE",
+
+    innerCargo: "DM",
+
     description: [
+        "N",
         "EG",
         "EH",
         "EI",

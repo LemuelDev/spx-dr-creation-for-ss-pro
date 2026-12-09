@@ -1,95 +1,90 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RORO</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dock Receipt - RORO Batch</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Sora:wght@500;600&amp;display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="codes.css" />
-  <link rel="stylesheet" href="roro.css" />
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Navbar -->
-  <header class="navbar">
-    <div class="navbar-inner">
-      <div class="nav-left">
-        <a href="/" class="back-link" aria-label="Go back">
-          <span class="back-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
-          </span>
-          <span class="back-text">Back</span>
-        </a>
+  <header>
+    <div class="brand">
+      <i>&#9875;</i>
+      <div>
+        NACCS - RORO Batch Generator
+        <small>IVSI folder to TXT &amp; PDF archive</small>
       </div>
-      <div class="brand">
-        <span>DR CREATION (RORO)</span>
-      </div>
+    </div>
+
+    <nav id="nav">
+      <a href="#s1" class="on">1. IVSI Folder</a>
+      <a href="#s2">2. Output Queue</a>
+    </nav>
+
+    <div class="acts">
+      <a class="back-btn" href="/">← Back</a>
+      <button type="button" id="bClear" class="dng">Clear</button>
+      <button type="button" id="bRun" class="pri">Generate output</button>
     </div>
   </header>
 
-  <main class="container">
-    <section class="card" aria-label="RORO output generator">
-      <div class="card-header">
-        <h2>IVSI Document</h2>
-        <span class="badge-gold">DR CREATION (RORO)</span>
+  <main id="main">
+    <section class="card" id="s1">
+      <div class="hd">
+        <span class="n">1</span>
+        <h2>Carrier &amp; IVSI Folder</h2>
+        <p>Select the carrier name and drop/choose the IVSI folder to generate TXT + PDF into a ZIP</p>
       </div>
 
-      <!-- Carrier: a drop-down, filled in by roro.js -->
-      <div class="form-group carrier-field">
-        <label for="carrierSelect">Carrier name <span class="req">*</span></label>
-        <select id="carrierSelect" required disabled>
-          <option value="">Loading carriers...</option>
-        </select>
+      <div class="g" style="margin-bottom: 16px;">
+        <label class="f wide">
+          <span>Carrier name</span>
+          <div class="ib">
+            <input
+              type="text"
+              id="carrierName"
+              name="carrierName"
+              list="carrierOptions"
+              placeholder="Select or enter carrier name..."
+              autocomplete="off"
+              required
+            >
+            <datalist id="carrierOptions"></datalist>
+          </div>
+        </label>
       </div>
 
-      <!-- Hidden folder picker opened by clicking the dropzone -->
-      <input type="file" id="folderInput" webkitdirectory multiple hidden />
-
-      <!-- Drop area: drag a folder here or click to browse for one -->
-      <button type="button" class="dropzone" id="dropzone">
-        <span class="dz-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-        </span>
-        <span class="dz-title">Drag and drop your IVSI folder here</span>
-        <span class="dz-hint" id="dzHint"></span>
-      </button>
-
-      <!-- Shown once a folder is chosen: every Excel file found inside it -->
-      <div class="folder-panel" id="folderPanel" hidden>
-        <div class="folder-head">
-          <p class="folder-summary" id="folderSummary"></p>
-          <button type="button" class="btn-secondary btn-small" id="clearBtn">Clear</button>
+      <div id="dropZone" class="roro-dropzone" tabindex="0" role="button" aria-label="Drop or select an IVSI folder">
+        <input type="file" id="folderInput" webkitdirectory directory multiple accept=".xlsx,.xls,.xlsm" hidden>
+        <div class="roro-dz-title">Drag &amp; drop an IVSI folder here</div>
+        <div class="roro-dz-sub">Reads <code>.xlsx</code>, <code>.xls</code>, and <code>.xlsm</code> files inside the folder (ignores temporary <code>~$</code> files)</div>
+        <div class="roro-dz-actions">
+          <button type="button" id="bPickFolder">Choose Folder</button>
         </div>
-        <ul class="file-list" id="fileList"></ul>
       </div>
 
-      <!-- Progress while the batch is processed -->
-      <div class="progress" id="progress" role="progressbar" aria-label="Processing progress"
-           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
-        <div class="progress-bar" id="progressBar"></div>
+      <div id="roroError" class="roro-error" hidden></div>
+      <div id="roroSuccess" class="roro-success" hidden>
+        <span id="roroSummaryText"></span>
+        <a id="bDownloadZip" class="pri roro-dl-btn" download="ACL_RORO_OUTPUT.zip">Download ZIP</a>
       </div>
+    </section>
 
-      <!-- Errors and status messages -->
-      <p class="form-message" id="message" role="status" aria-live="polite"></p>
-      <p class="ready-hint" id="readyHint"></p>
-
-      <div class="form-actions">
-        <button type="button" class="btn-primary" id="generateBtn" disabled>Generate output</button>
-        <button type="button" class="btn-secondary" id="stopBtn" hidden>Stop</button>
+    <section class="card" id="s2">
+      <div class="hd">
+        <span class="n">2</span>
+        <h2>Batch Queue</h2>
+        <p id="queueCount">0 Excel files found in folder</p>
       </div>
-
-      <!-- Generated ZIP output (filled in by roro.js) -->
-      <div class="results" id="results" hidden>
-        <div class="results-head">
-          <h3 class="results-title">Output files</h3>
-          <button type="button" class="btn-secondary btn-small" id="downloadAllBtn" hidden>Download all</button>
-        </div>
-        <ul class="result-list" id="resultList"></ul>
-      </div>
+      <ul id="fileList" class="roro-file-list"></ul>
     </section>
   </main>
 
+  <div id="toast"></div>
+  <script src="data.js"></script>
   <script src="roro.js"></script>
 </body>
 </html>

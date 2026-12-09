@@ -766,3 +766,116 @@ pre {
     padding: 14px 12px 80px;
   }
 }
+
+/* ==========================================================================
+   RORO Batch Dropzone & Queue
+   ========================================================================== */
+.roro-dropzone {
+  border: 2px dashed rgba(100, 116, 139, 0.45);
+  border-radius: 12px;
+  padding: 28px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.roro-dropzone:hover,
+.roro-dropzone.drag-over {
+  border-color: #3b82f6;
+  background-color: rgba(59, 130, 246, 0.06);
+}
+
+.roro-dz-title {
+  font-weight: 600;
+  font-size: 1rem;
+  margin-bottom: 6px;
+}
+
+.roro-dz-sub {
+  font-size: 0.85rem;
+  opacity: 0.75;
+  margin-bottom: 14px;
+}
+
+.roro-dz-actions {
+  display: inline-flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.roro-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.roro-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(100, 116, 139, 0.25);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.85rem;
+}
+
+.roro-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.roro-badge.queued {
+  background: rgba(100, 116, 139, 0.16);
+}
+
+.roro-badge.ok {
+  background: rgba(34, 197, 94, 0.16);
+  color: #15803d;
+}
+
+.roro-badge.err {
+  background: rgba(239, 68, 68, 0.16);
+  color: #b91c1c;
+}
+
+.roro-error {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+}
+
+.roro-success {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #15803d;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.roro-dl-btn {
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.roro-success[hidden],
+.roro-error[hidden] {
+  display: none;
+}

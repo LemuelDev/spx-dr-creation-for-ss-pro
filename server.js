@@ -57,7 +57,7 @@ const templatePath =
 
 const roroPath =
   process.env.RORO_TEMPLATE ||
-  path.join(__dirname, "src", "templates", "ACL RORO.xlsm");
+  path.join(__dirname, "src", "templates", "ACL_RORO_TEMPLATE.xlsm");
 
 const drService = new DockReceiptTxtService(templatePath);
 const pdfGenerator = new PdfGeneratorService(templatePath);
@@ -123,14 +123,25 @@ app.post("/generate-dr", async (req, res) => {
 |--------------------------------------------------------------------------
 */
 
-app.post("/api/acl-roro/generate", upload.array("files"), async (req, res) => {
+async function handleAclRoroGenerate(req, res) {
   const body = req.body || {};
-  const uploadedFiles = req.files || [];
+  const uploadedFiles = (req.files || []).filter(
+    (f) => f && f.originalname && !f.originalname.startsWith("~$")
+  );
+  const carrierName = String(
+    body.carrierName ?? body.carrier ?? ""
+  ).trim();
 
   let tempUploadDir = null;
   let zipOutPath = null;
 
   try {
+    if (!carrierName) {
+      return res.status(400).json({
+        error: "Carrier name is required.",
+      });
+    }
+
     let targetInputFolder = null;
 
     if (uploadedFiles.length > 0) {
@@ -144,8 +155,11 @@ app.post("/api/acl-roro/generate", upload.array("files"), async (req, res) => {
       for (let i = 0; i < uploadedFiles.length; i++) {
         const file = uploadedFiles[i];
         const relPath = rawPaths[i] || file.originalname;
-        const safeName = path.basename(relPath);
-        await fsp.writeFile(path.join(tempUploadDir, safeName), file.buffer);
+        const safeName = path.basename(relPath).replace(/[<>:"/\\|?*]+/g, "_");
+        await fsp.writeFile(
+          path.join(tempUploadDir, `${i}_${safeName}`),
+          file.buffer
+        );
       }
 
       targetInputFolder = tempUploadDir;
@@ -169,6 +183,7 @@ app.post("/api/acl-roro/generate", upload.array("files"), async (req, res) => {
       inputFolder: targetInputFolder,
       templatePath: roroPath,
       zipOutPath,
+      carrierName,
     });
 
     res.download(result.zipPath, "ACL_RORO_OUTPUT.zip", async (err) => {
@@ -190,7 +205,10 @@ app.post("/api/acl-roro/generate", upload.array("files"), async (req, res) => {
       error: err.message || "Failed to generate ACL RORO output.",
     });
   }
-});
+}
+
+app.post("/api/acl-roro/generate", upload.array("files"), handleAclRoroGenerate);
+app.post("/api/roro/process", upload.array("files"), handleAclRoroGenerate);
 
 app.get("/health", (req, res) => {
   res.json({ status: "ok" });
