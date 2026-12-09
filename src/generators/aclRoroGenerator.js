@@ -44,7 +44,7 @@ function sanitizeAscii(value) {
       ? String(value.result)
       : String(value);
 
-  return raw
+  const cleaned = raw
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/\u00A0/g, " ")
@@ -53,9 +53,15 @@ function sanitizeAscii(value) {
     .replace(/[–—]/g, "-")
     .replace(/[^\x20-\x7E]/g, " ")
     .replace(/\s+/g, " ")
-    .replace(/\s*:\s*$/g, "")
+    .replace(/[\s,:]+$/g, "")
     .trim()
     .toUpperCase();
+
+  if (!cleaned || /^#+$/.test(cleaned) || cleaned === "#N/A") {
+    return "";
+  }
+
+  return cleaned;
 }
 
 function normalizeValue(val, { keepDecimals = null, keepAsString = true } = {}) {
@@ -84,38 +90,67 @@ function formatUnitsInWords(noUnits, unitType = "UNIT") {
   return `${word} (${n}) ${label} ONLY`;
 }
 
+function toSixDigitHsCode(rawHsCode) {
+  if (rawHsCode === null || rawHsCode === undefined) return "";
+  const digitsOnly = sanitizeAscii(rawHsCode).replace(/\D+/g, "");
+  if (!digitsOnly) return "";
+  return digitsOnly.slice(0, 6);
+}
+
+function wrapSingleLineMaxChars(text, maxLen = MAX_LINE_CHARS) {
+  const clean = sanitizeAscii(text);
+  if (!clean) return [""];
+  if (clean.length <= maxLen) return [clean];
+
+  const wrapped = [];
+  let current = "";
+
+  for (const word of clean.split(" ")) {
+    if (word.length > maxLen) {
+      if (current) {
+        wrapped.push(current);
+        current = "";
+      }
+      for (let i = 0; i < word.length; i += maxLen) {
+        const chunk = word.slice(i, i + maxLen);
+        if (chunk.length === maxLen) {
+          wrapped.push(chunk);
+        } else {
+          current = chunk;
+        }
+      }
+      continue;
+    }
+
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= maxLen) {
+      current = `${current} ${word}`;
+    } else {
+      wrapped.push(current);
+      current = word;
+    }
+  }
+
+  if (current) {
+    wrapped.push(current);
+  }
+
+  return wrapped.length > 0 ? wrapped : [""];
+}
+
 function toLinesMaxChars(input, maxLines, maxLen = MAX_LINE_CHARS) {
   const lines = Array.from({ length: maxLines }, () => "");
   const sourceList = Array.isArray(input) ? input : [input];
 
-  const tokens = [];
+  let outIdx = 0;
   for (const item of sourceList) {
-    const clean = sanitizeAscii(item);
-    if (!clean) continue;
-    for (const word of clean.split(" ")) {
-      if (word.length <= maxLen) {
-        tokens.push(word);
-      } else {
-        for (let i = 0; i < word.length; i += maxLen) {
-          tokens.push(word.slice(i, i + maxLen));
-        }
-      }
-    }
-  }
-
-  let lineIdx = 0;
-  for (const token of tokens) {
-    if (lineIdx >= maxLines) break;
-    const current = lines[lineIdx];
-    if (!current) {
-      lines[lineIdx] = token;
-    } else if (current.length + 1 + token.length <= maxLen) {
-      lines[lineIdx] = `${current} ${token}`;
-    } else {
-      lineIdx++;
-      if (lineIdx < maxLines) {
-        lines[lineIdx] = token;
-      }
+    if (outIdx >= maxLines) break;
+    const chunks = wrapSingleLineMaxChars(item, maxLen);
+    for (const chunk of chunks) {
+      if (outIdx >= maxLines) break;
+      lines[outIdx] = chunk;
+      outIdx++;
     }
   }
 
@@ -196,13 +231,6 @@ function parseVesselAndVoyage(rawVessel = "", explicitVoyage = "") {
   };
 }
 
-function toSixDigitHsCode(rawHsCode) {
-  if (rawHsCode === null || rawHsCode === undefined) return "";
-  const digitsOnly = sanitizeAscii(rawHsCode).replace(/\D+/g, "");
-  if (!digitsOnly) return "";
-  return digitsOnly.slice(0, 6);
-}
-
 function extractHsCode(ws, dataRow, descriptionLines) {
   if (ivsiMap.hsCode) {
     const direct = getCellText(ws, ivsiMap.hsCode, dataRow);
@@ -213,6 +241,55 @@ function extractHsCode(ws, dataRow, descriptionLines) {
   const joinedDesc = (descriptionLines || []).join(" ");
   const match = joinedDesc.match(/\bH\.?\s*S\.?\s*CODE\s*[:\-]?\s*([0-9.\-]+)/i);
   return match ? toSixDigitHsCode(match[1]) : "";
+}
+
+function extractDescriptionFromIvsi(wb) {
+  const wsIvsi =
+    wb.getWorksheet("IVSI") ||
+    wb.worksheets.find((s) => s.name.toUpperCase() === "IVSI");
+
+  if (!wsIvsi) return [];
+
+  let startRow = 1;
+  let endRow = wsIvsi.rowCount || 1;
+
+  for (let r = 1; r <= (wsIvsi.rowCount || 1); r++) {
+    const colC = getCellText(wsIvsi, "C", r);
+    const colD = getCellText(wsIvsi, "D", r);
+    const colE = getCellText(wsIvsi, "E", r);
+
+    if (colD === "DESCRIPTION" || colE === "DESCRIPTION") {
+      startRow = r + 1;
+      continue;
+    }
+
+    if (
+      startRow > 1 &&
+      (colC.startsWith("TOTAL") ||
+        colD.startsWith("TOTAL") ||
+        colD.startsWith("MARK:") ||
+        colC.startsWith("MARK:"))
+    ) {
+      endRow = r - 1;
+      break;
+    }
+  }
+
+  const lines = [];
+  for (let r = startRow; r <= endRow; r++) {
+    const label = getCellText(wsIvsi, "D", r);
+    const val = getCellText(wsIvsi, "E", r);
+
+    if (!label && !val) continue;
+
+    if (label && val) {
+      lines.push(`${label} ${val}`.replace(/\s+/g, " ").trim());
+    } else {
+      lines.push(label || val);
+    }
+  }
+
+  return lines;
 }
 
 async function extractFromBaseSheet(filePath) {
@@ -253,6 +330,10 @@ async function extractFromBaseSheet(filePath) {
   const rawDescription = readCols(ivsiMap.description);
   const rawMark1 = readCols(ivsiMap.mark1);
 
+  const ivsiDescription = extractDescriptionFromIvsi(wb);
+  const descriptionSource =
+    ivsiDescription.length > 0 ? ivsiDescription : rawDescription;
+
   const bookingNo = getCellText(ws, ivsiMap.bookingNumber, dataRow);
   const blPcs = getCellText(ws, ivsiMap.blCopies, dataRow);
   const innerCargo = ivsiMap.innerCargo
@@ -278,7 +359,7 @@ async function extractFromBaseSheet(filePath) {
     oceanVessel || localVessel,
     explicitVoyage
   );
-  const hsCode = extractHsCode(ws, dataRow, rawDescription);
+  const hsCode = extractHsCode(ws, dataRow, descriptionSource);
 
   const blIssuePlace = ivsiMap.blIssue
     ? getCellText(ws, ivsiMap.blIssue, dataRow)
@@ -313,13 +394,13 @@ async function extractFromBaseSheet(filePath) {
     m3: getCellText(ws, ivsiMap.m3, dataRow),
     lwh: getCellText(ws, ivsiMap.lwh, dataRow),
 
-    shipperNameLines: toLinesMaxChars(rawShipper.slice(0, 2), 2),
-    shipperAddressLines: toLinesMaxChars(rawShipper.slice(2), 5),
-    consigneeNameLines: toLinesMaxChars(rawConsignee.slice(0, 2), 2),
-    consigneeAddressLines: toLinesMaxChars(rawConsignee.slice(2), 5),
-    notifyNameLines: toLinesMaxChars(rawNotify.slice(0, 2), 2),
-    notifyAddressLines: toLinesMaxChars(rawNotify.slice(2), 5),
-    item1Lines: toLinesMaxChars(rawDescription, 25),
+    shipperNameLines: toLinesMaxChars(rawShipper.slice(0, 1), 2),
+    shipperAddressLines: toLinesMaxChars(rawShipper.slice(1), 5),
+    consigneeNameLines: toLinesMaxChars(rawConsignee.slice(0, 1), 2),
+    consigneeAddressLines: toLinesMaxChars(rawConsignee.slice(1), 5),
+    notifyNameLines: toLinesMaxChars(rawNotify.slice(0, 1), 2),
+    notifyAddressLines: toLinesMaxChars(rawNotify.slice(1), 5),
+    item1Lines: toLinesMaxChars(descriptionSource, 25),
     mark1Lines: toLinesMaxChars(rawMark1, 20),
   };
 
@@ -370,13 +451,11 @@ function buildAclRoroCellUpdates(record, carrierName = "") {
   pushAcl(ACL_RORO_MAP.vesselDetails.vessel, record.vessel);
   pushAcl(ACL_RORO_MAP.vesselDetails.code, record.vesselCode);
   pushAcl(ACL_RORO_MAP.vesselDetails.voy, record.voyage);
-  pushAcl(ACL_RORO_MAP.vesselDetails.polCode, record.polCode);
+
   pushAcl(ACL_RORO_MAP.vesselDetails.porName, record.porName);
-  pushAcl(ACL_RORO_MAP.vesselDetails.podCode, record.podCode);
   pushAcl(ACL_RORO_MAP.vesselDetails.podName, record.podName);
   pushAcl(ACL_RORO_MAP.vesselDetails.fdCode, record.fdCode);
 
-  // Sync E64 (item1.noUnits) with F80 (payments.noOfUnits) and O80 (payments.totalInWords)
   pushAcl(ACL_RORO_MAP.itemDetails?.item1?.noUnits, record.noUnits, {
     keepAsString: false,
   });
@@ -483,7 +562,6 @@ ${writeLines}
 
   SnapDropdown wsAcl, "L22"
   SnapDropdown wsAcl, "L26"
-  SnapDropdown wsAcl, "O80"
   SnapDropdown wsAcl, "O82"
   SnapDropdown wsAcl, "O84"
 
@@ -496,7 +574,6 @@ ${writeLines}
   xl.Run wbRef & "!ItemThree"
   xl.Run wbRef & "!MarkOne"
 
-  SnapDropdown wsAcl, "O80"
   SnapDropdown wsAcl, "O82"
   SnapDropdown wsAcl, "O84"
   xl.CalculateFull
@@ -504,8 +581,7 @@ ${writeLines}
 
   If Err.Number <> 0 Then
     WScript.Echo "JOB_ERROR [" & curJob & "]: (" & Err.Number & ") " & Err.Description
-    wb.Close False
-    xl.Quit
+    SafeQuit
     WScript.Quit 1
   End If
 `;
@@ -516,9 +592,23 @@ ${writeLines}
 
 Dim xl, wb, wbRef, wsAcl, curJob
 
+Sub SafeQuit()
+  On Error Resume Next
+  If Not wb Is Nothing Then
+    wb.Close False
+    Set wb = Nothing
+  End If
+  Set wsAcl = Nothing
+  If Not xl Is Nothing Then
+    xl.Quit
+    Set xl = Nothing
+  End If
+End Sub
+
 Sub SetCell(ByVal ws, ByVal addr, ByVal cellVal)
   Dim rng
   Set rng = ws.Range(addr)
+  If rng.HasFormula Then Exit Sub
   If rng.MergeCells Then
     rng.MergeArea.Cells(1, 1).Value = cellVal
   Else
@@ -530,11 +620,13 @@ Sub ClearRange(ByVal ws, ByVal rangeAddr)
   Dim rng, cellItem, topLeft
   Set rng = ws.Range(rangeAddr)
   For Each cellItem In rng.Cells
-    If cellItem.MergeCells Then
-      Set topLeft = cellItem.MergeArea.Cells(1, 1)
-      If cellItem.Address = topLeft.Address Then topLeft.Value = Empty
-    Else
-      cellItem.Value = Empty
+    If Not cellItem.HasFormula Then
+      If cellItem.MergeCells Then
+        Set topLeft = cellItem.MergeArea.Cells(1, 1)
+        If cellItem.Address = topLeft.Address Then topLeft.Value = Empty
+      Else
+        cellItem.Value = Empty
+      End If
     End If
   Next
 End Sub
@@ -546,6 +638,9 @@ Function NormalizeMatchText(ByVal txt)
   s = Replace(s, vbLf, " ")
   Do While InStr(s, "  ") > 0
     s = Replace(s, "  ", " ")
+  Loop
+  Do While Right(s, 1) = "," Or Right(s, 1) = ":" Or Right(s, 1) = " "
+    s = Left(s, Len(s) - 1)
   Loop
   NormalizeMatchText = s
 End Function
@@ -568,8 +663,30 @@ Function MatchTextAgainstValue(ByVal rawVal, ByVal candidateVal)
   End If
 End Function
 
+Function SnapRangeCandidates(ByVal curVal, ByVal candidateRange)
+  Dim cellItem, matched
+  SnapRangeCandidates = ""
+  If candidateRange Is Nothing Then Exit Function
+  If candidateRange.Cells.Count > 2000 Then Exit Function
+
+  For Each cellItem In candidateRange.Cells
+    If NormalizeMatchText(cellItem.Value) = NormalizeMatchText(curVal) Then
+      SnapRangeCandidates = Trim(CStr(cellItem.Value))
+      Exit Function
+    End If
+  Next
+
+  For Each cellItem In candidateRange.Cells
+    matched = MatchTextAgainstValue(curVal, cellItem.Value)
+    If matched <> "" Then
+      SnapRangeCandidates = matched
+      Exit Function
+    End If
+  Next
+End Function
+
 Sub SnapDropdown(ByVal ws, ByVal addr)
-  Dim rng, f1, cleanFormula, parts, partItem, matched, curVal, bangPos, sheetPart, addrPart, refSheet, refRange, cellItem
+  Dim rng, f1, cleanFormula, parts, partItem, matched, curVal, bangPos, sheetPart, addrPart, refSheet, refRange, fallbackRange
   Set rng = ws.Range(addr)
   If rng.MergeCells Then Set rng = rng.MergeArea.Cells(1, 1)
 
@@ -582,57 +699,60 @@ Sub SnapDropdown(ByVal ws, ByVal addr)
   f1 = ""
   f1 = rng.Validation.Formula1
 
-  If f1 = "" Then Exit Sub
+  If f1 <> "" Then
+    cleanFormula = Trim(f1)
+    If Left(cleanFormula, 1) = "=" Then
+      cleanFormula = Mid(cleanFormula, 2)
+      bangPos = InStrRev(cleanFormula, "!")
+      If bangPos > 0 Then
+        sheetPart = Replace(Left(cleanFormula, bangPos - 1), "'", "")
+        addrPart = Mid(cleanFormula, bangPos + 1)
+        Set refSheet = ws.Parent.Worksheets(sheetPart)
+        If Not refSheet Is Nothing Then
+          Set refRange = refSheet.Range(addrPart)
+        End If
+      Else
+        Set refRange = ws.Range(cleanFormula)
+      End If
 
-  cleanFormula = Trim(f1)
-  matched = ""
-
-  If Left(cleanFormula, 1) = "=" Then
-    cleanFormula = Mid(cleanFormula, 2)
-    bangPos = InStrRev(cleanFormula, "!")
-    If bangPos > 0 Then
-      sheetPart = Replace(Left(cleanFormula, bangPos - 1), "'", "")
-      addrPart = Mid(cleanFormula, bangPos + 1)
-      Set refSheet = ws.Parent.Worksheets(sheetPart)
-      If Not refSheet Is Nothing Then
-        Set refRange = refSheet.Range(addrPart)
+      matched = SnapRangeCandidates(curVal, refRange)
+      If matched <> "" Then
+        rng.Value = matched
+        Exit Sub
       End If
     Else
-      Set refRange = ws.Range(cleanFormula)
-    End If
-
-    If Not refRange Is Nothing Then
-      For Each cellItem In refRange.Cells
-        If NormalizeMatchText(cellItem.Value) = NormalizeMatchText(curVal) Then
-          rng.Value = Trim(CStr(cellItem.Value))
+      cleanFormula = Replace(cleanFormula, """", "")
+      cleanFormula = Replace(cleanFormula, ";", ",")
+      parts = Split(cleanFormula, ",")
+      For Each partItem In parts
+        If NormalizeMatchText(partItem) = NormalizeMatchText(curVal) Then
+          rng.Value = Trim(CStr(partItem))
           Exit Sub
         End If
       Next
-      For Each cellItem In refRange.Cells
-        matched = MatchTextAgainstValue(curVal, cellItem.Value)
+      For Each partItem In parts
+        matched = MatchTextAgainstValue(curVal, partItem)
         If matched <> "" Then
           rng.Value = matched
           Exit Sub
         End If
       Next
     End If
-  Else
-    cleanFormula = Replace(cleanFormula, """", "")
-    cleanFormula = Replace(cleanFormula, ";", ",")
-    parts = Split(cleanFormula, ",")
-    For Each partItem In parts
-      If NormalizeMatchText(partItem) = NormalizeMatchText(curVal) Then
-        rng.Value = Trim(CStr(partItem))
-        Exit Sub
-      End If
-    Next
-    For Each partItem In parts
-      matched = MatchTextAgainstValue(curVal, partItem)
-      If matched <> "" Then
-        rng.Value = matched
-        Exit Sub
-      End If
-    Next
+  End If
+
+  Set fallbackRange = Nothing
+  Select Case UCase(addr)
+    Case "L22"
+      Set fallbackRange = ws.Parent.Worksheets("JAPAN LOCODE").Range("B2:B500")
+    Case "L26"
+      Set fallbackRange = ws.Parent.Worksheets("COUNTRY CODE").Range("A2:A500")
+    Case "O82", "O84"
+      Set fallbackRange = ws.Parent.Worksheets("PAYMENT").Range("A2:A22")
+  End Select
+
+  matched = SnapRangeCandidates(curVal, fallbackRange)
+  If matched <> "" Then
+    rng.Value = matched
   End If
 End Sub
 
@@ -654,7 +774,7 @@ xl.EnableEvents = False
 Set wb = xl.Workbooks.Open(${vbsStr(templatePath)}, False, True)
 If Err.Number <> 0 Then
   WScript.Echo "OPEN_ERROR: (" & Err.Number & ") " & Err.Description
-  xl.Quit
+  SafeQuit
   WScript.Quit 1
 End If
 
@@ -663,12 +783,7 @@ Set wsAcl = wb.Worksheets("ACL01")
 
 ${jobBlocks}
 
-wb.Close False
-xl.Quit
-
-Set wsAcl = Nothing
-Set wb = Nothing
-Set xl = Nothing
+SafeQuit
 `;
 }
 
