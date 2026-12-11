@@ -11,6 +11,12 @@ const { ACL_RORO_MAP } = require("../services/aclRoroMap");
 
 const execFileAsync = promisify(execFile);
 const MAX_LINE_CHARS = 35;
+const MAX_ADDR_LINES = 5;
+const LINES_PER_ITEM_BOX = 25;
+const IVSI_DESC_START_ROW = 37;
+const IVSI_CHECK_COLS = ["A", "B", "C", "D", "E", "F", "G"];
+const IVSI_DESC_COLS = ["D", "E", "F", "G"];
+const IVSI_UNIT_COORDS = ["C38", "C58", "C68"];
 
 const NUMBER_WORDS = {
   1: "ONE",
@@ -35,14 +41,38 @@ const NUMBER_WORDS = {
   20: "TWENTY",
 };
 
-function sanitizeAscii(value) {
+const INVALID_TOKENS = new Set([
+  "",
+  "[OBJECT OBJECT]",
+  "#N/A",
+  "#REF!",
+  "#VALUE!",
+  "#NAME?",
+]);
+
+function unwrapExcelCellValue(value) {
   if (value === null || value === undefined) return "";
-  const raw =
-    typeof value === "object" && value.richText
-      ? value.richText.map((p) => p.text).join("")
-      : typeof value === "object" && value.result !== undefined
-      ? String(value.result)
-      : String(value);
+  if (typeof value !== "object") return String(value);
+
+  if (Array.isArray(value.richText)) {
+    let out = "";
+    for (let i = 0; i < value.richText.length; i++) {
+      const part = value.richText[i];
+      out += unwrapExcelCellValue(part && part.text !== undefined ? part.text : part);
+    }
+    return out;
+  }
+  if (value.error !== undefined) return "";
+  if (value.result !== undefined) return unwrapExcelCellValue(value.result);
+  if (typeof value.text === "string") return value.text;
+  return "";
+}
+
+function sanitizeAscii(value, { keepTrailingColon = false } = {}) {
+  const raw = unwrapExcelCellValue(value);
+  if (!raw) return "";
+
+  const stripPattern = keepTrailingColon ? /[\s,]+$/g : /[\s,:]+$/g;
 
   const cleaned = raw
     .normalize("NFKD")
@@ -53,11 +83,11 @@ function sanitizeAscii(value) {
     .replace(/[–—]/g, "-")
     .replace(/[^\x20-\x7E]/g, " ")
     .replace(/\s+/g, " ")
-    .replace(/[\s,:]+$/g, "")
+    .replace(stripPattern, "")
     .trim()
     .toUpperCase();
 
-  if (!cleaned || /^#+$/.test(cleaned) || cleaned === "#N/A") {
+  if (INVALID_TOKENS.has(cleaned) || /^#+$/.test(cleaned)) {
     return "";
   }
 
@@ -70,7 +100,9 @@ function normalizeValue(val, { keepDecimals = null, keepAsString = true } = {}) 
     if (!Number.isFinite(val)) return "";
     return keepDecimals != null ? Number(val.toFixed(keepDecimals)) : val;
   }
-  const str = sanitizeAscii(String(val).replace(/^'+/, ""));
+  const str = sanitizeAscii(String(val).replace(/^'+/, ""), {
+    keepTrailingColon: true,
+  });
   if (!str) return "";
   if (!keepAsString && /^[+-]?(\d+\.?\d*|\.\d+)$/.test(str)) {
     const num = Number(str);
@@ -93,19 +125,20 @@ function formatUnitsInWords(noUnits, unitType = "UNIT") {
 function toSixDigitHsCode(rawHsCode) {
   if (rawHsCode === null || rawHsCode === undefined) return "";
   const digitsOnly = sanitizeAscii(rawHsCode).replace(/\D+/g, "");
-  if (!digitsOnly) return "";
-  return digitsOnly.slice(0, 6);
+  return digitsOnly ? digitsOnly.slice(0, 6) : "";
 }
 
 function wrapSingleLineMaxChars(text, maxLen = MAX_LINE_CHARS) {
-  const clean = sanitizeAscii(text);
+  const clean = sanitizeAscii(text, { keepTrailingColon: true });
   if (!clean) return [""];
   if (clean.length <= maxLen) return [clean];
 
   const wrapped = [];
+  const words = clean.split(" ");
   let current = "";
 
-  for (const word of clean.split(" ")) {
+  for (let w = 0; w < words.length; w++) {
+    const word = words[w];
     if (word.length > maxLen) {
       if (current) {
         wrapped.push(current);
@@ -125,36 +158,150 @@ function wrapSingleLineMaxChars(text, maxLen = MAX_LINE_CHARS) {
     if (!current) {
       current = word;
     } else if (current.length + 1 + word.length <= maxLen) {
-      current = `${current} ${word}`;
+      current += ` ${word}`;
     } else {
       wrapped.push(current);
       current = word;
     }
   }
 
-  if (current) {
-    wrapped.push(current);
-  }
-
+  if (current) wrapped.push(current);
   return wrapped.length > 0 ? wrapped : [""];
 }
 
-function toLinesMaxChars(input, maxLines, maxLen = MAX_LINE_CHARS) {
-  const lines = Array.from({ length: maxLines }, () => "");
+function collectWrappedLines(input, maxLen = MAX_LINE_CHARS) {
   const sourceList = Array.isArray(input) ? input : [input];
+  const allLines = [];
+  for (let i = 0; i < sourceList.length; i++) {
+    const chunks = wrapSingleLineMaxChars(sourceList[i], maxLen);
+    for (let j = 0; j < chunks.length; j++) {
+      allLines.push(chunks[j]);
+    }
+  }
+  return allLines;
+}
 
-  let outIdx = 0;
-  for (const item of sourceList) {
-    if (outIdx >= maxLines) break;
-    const chunks = wrapSingleLineMaxChars(item, maxLen);
-    for (const chunk of chunks) {
-      if (outIdx >= maxLines) break;
-      lines[outIdx] = chunk;
-      outIdx++;
+function toLinesMaxChars(input, maxLines, maxLen = MAX_LINE_CHARS) {
+  const lines = new Array(maxLines).fill("");
+  const wrapped = collectWrappedLines(input, maxLen);
+  const limit = Math.min(maxLines, wrapped.length);
+  for (let i = 0; i < limit; i++) {
+    lines[i] = wrapped[i];
+  }
+  return lines;
+}
+
+function appendMarker(line, marker = "*", maxLen = MAX_LINE_CHARS) {
+  const cleanMarker = String(marker || "*").trim();
+  const base = String(line || "").trim();
+  if (!base) return cleanMarker;
+  const candidate = `${base} ${cleanMarker}`;
+  if (candidate.length <= maxLen) return candidate;
+  const trimmedBase = base
+    .slice(0, Math.max(0, maxLen - cleanMarker.length - 1))
+    .trim();
+  return trimmedBase ? `${trimmedBase} ${cleanMarker}` : cleanMarker;
+}
+
+function processPartyLines(rawCols, overflowMarker = "*") {
+  const cols = Array.isArray(rawCols) ? rawCols : [];
+  const nameLines = toLinesMaxChars(cols.slice(0, 1), 2);
+
+  const rawAddrLines = collectWrappedLines(cols.slice(1));
+  const addrWrapped = [];
+  for (let i = 0; i < rawAddrLines.length; i++) {
+    if (rawAddrLines[i] !== "") addrWrapped.push(rawAddrLines[i]);
+  }
+
+  const addressLines = new Array(MAX_ADDR_LINES).fill("");
+  const overflowLines = [];
+
+  if (addrWrapped.length <= MAX_ADDR_LINES) {
+    for (let i = 0; i < addrWrapped.length; i++) {
+      addressLines[i] = addrWrapped[i];
+    }
+  } else {
+    for (let i = 0; i < MAX_ADDR_LINES; i++) {
+      addressLines[i] = addrWrapped[i];
+    }
+    addressLines[MAX_ADDR_LINES - 1] = appendMarker(
+      addressLines[MAX_ADDR_LINES - 1],
+      overflowMarker
+    );
+
+    overflowLines.push(overflowMarker);
+    for (let i = MAX_ADDR_LINES; i < addrWrapped.length; i++) {
+      overflowLines.push(addrWrapped[i]);
     }
   }
 
-  return lines;
+  return { nameLines, addressLines, overflowLines };
+}
+
+/**
+ * Distributes description lines + address overflow across up to 3 item boxes
+ * (25 lines each). Places FREIGHT on the last line (index 24) of every active box.
+ */
+function buildItemBoxesWithFreight(
+  sourceList,
+  addressOverflowLines = [],
+  linesPerBox = LINES_PER_ITEM_BOX,
+  maxBoxes = 3
+) {
+  const list = Array.isArray(sourceList) ? sourceList : [sourceList];
+  let freightLine = "";
+  const bodyItems = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const clean = sanitizeAscii(item, { keepTrailingColon: true });
+    if (!freightLine && clean.includes("FREIGHT")) {
+      freightLine = clean;
+      continue;
+    }
+    bodyItems.push(item);
+  }
+
+  for (let i = 0; i < addressOverflowLines.length; i++) {
+    bodyItems.push(addressOverflowLines[i]);
+  }
+
+  const wrappedBody = collectWrappedLines(bodyItems, MAX_LINE_CHARS);
+  const bodySlotsPerBox = freightLine
+    ? Math.max(0, linesPerBox - 1)
+    : linesPerBox;
+  const freightText = freightLine
+    ? wrapSingleLineMaxChars(freightLine, MAX_LINE_CHARS)[0] ||
+      freightLine.slice(0, MAX_LINE_CHARS)
+    : "";
+
+  const boxes = [];
+  let cursor = 0;
+
+  for (let b = 0; b < maxBoxes; b++) {
+    // Always fill box 0; fill later boxes only when body lines remain
+    if (b > 0 && cursor >= wrappedBody.length) {
+      boxes.push(new Array(linesPerBox).fill(""));
+      continue;
+    }
+
+    const box = new Array(linesPerBox).fill("");
+    for (let s = 0; s < bodySlotsPerBox && cursor < wrappedBody.length; s++, cursor++) {
+      box[s] = wrappedBody[cursor];
+    }
+
+    if (freightText) {
+      box[linesPerBox - 1] = freightText;
+    }
+
+    boxes.push(box);
+  }
+
+  return {
+    item1Lines: boxes[0],
+    item2Lines: boxes[1],
+    item3Lines: boxes[2],
+  };
 }
 
 function vbsStr(val) {
@@ -163,9 +310,9 @@ function vbsStr(val) {
   return `"${s}"`;
 }
 
-function getCellText(worksheet, colLetter, rowNumber) {
+function getCellText(worksheet, colLetter, rowNumber, opts = {}) {
   const cell = worksheet.getCell(`${colLetter}${rowNumber}`);
-  return sanitizeAscii(cell.value);
+  return sanitizeAscii(cell.value, opts);
 }
 
 function resolveCarrierCoord(map) {
@@ -193,22 +340,6 @@ function resolveZipOutPath(input) {
   );
 }
 
-function countChassisUnits(worksheet, fallbackBlPcs = "") {
-  let count = 0;
-  const maxRow = worksheet.rowCount || 2;
-
-  for (let r = 2; r <= maxRow; r++) {
-    const val = getCellText(worksheet, "D", r);
-    if (!val) continue;
-    if (/^(CHASSIS\s*NO\.?|CHASSIS)$/i.test(val)) continue;
-    count++;
-  }
-
-  if (count > 0) return String(count);
-  const fallback = String(fallbackBlPcs || "").trim();
-  return fallback || "1";
-}
-
 function parseVesselAndVoyage(rawVessel = "", explicitVoyage = "") {
   const clean = sanitizeAscii(rawVessel);
   const explicitVoy = sanitizeAscii(explicitVoyage);
@@ -231,9 +362,9 @@ function parseVesselAndVoyage(rawVessel = "", explicitVoyage = "") {
   };
 }
 
-function extractHsCode(ws, dataRow, descriptionLines) {
+function extractHsCode(wsBase, dataRow, descriptionLines) {
   if (ivsiMap.hsCode) {
-    const direct = getCellText(ws, ivsiMap.hsCode, dataRow);
+    const direct = getCellText(wsBase, ivsiMap.hsCode, dataRow);
     const formattedDirect = toSixDigitHsCode(direct);
     if (formattedDirect) return formattedDirect;
   }
@@ -243,186 +374,229 @@ function extractHsCode(ws, dataRow, descriptionLines) {
   return match ? toSixDigitHsCode(match[1]) : "";
 }
 
-function extractDescriptionFromIvsi(wb) {
-  const wsIvsi =
-    wb.getWorksheet("IVSI") ||
-    wb.worksheets.find((s) => s.name.toUpperCase() === "IVSI");
+function getOrderedIvsiSheets(wb) {
+  const ivsiEntries = [];
 
-  if (!wsIvsi) return [];
-
-  let startRow = 1;
-  let endRow = wsIvsi.rowCount || 1;
-
-  for (let r = 1; r <= (wsIvsi.rowCount || 1); r++) {
-    const colC = getCellText(wsIvsi, "C", r);
-    const colD = getCellText(wsIvsi, "D", r);
-    const colE = getCellText(wsIvsi, "E", r);
-
-    if (colD === "DESCRIPTION" || colE === "DESCRIPTION") {
-      startRow = r + 1;
-      continue;
-    }
-
-    if (
-      startRow > 1 &&
-      (colC.startsWith("TOTAL") ||
-        colD.startsWith("TOTAL") ||
-        colD.startsWith("MARK:") ||
-        colC.startsWith("MARK:"))
-    ) {
-      endRow = r - 1;
-      break;
+  for (let i = 0; i < wb.worksheets.length; i++) {
+    const ws = wb.worksheets[i];
+    const upperName = ws.name.trim().toUpperCase();
+    if (upperName === "IVSI") {
+      ivsiEntries.push({ ws, seq: 1 });
+    } else {
+      const m = upperName.match(/^IVSI\s*\((\d+)\)$/);
+      if (m) {
+        ivsiEntries.push({ ws, seq: parseInt(m[1], 10) });
+      }
     }
   }
 
+  ivsiEntries.sort((a, b) => a.seq - b.seq);
+  return ivsiEntries;
+}
+
+function extractUnitsFromIvsiSheet(wsIvsi, fallbackBlPcs = "") {
+  for (let i = 0; i < IVSI_UNIT_COORDS.length; i++) {
+    const raw = unwrapExcelCellValue(wsIvsi.getCell(IVSI_UNIT_COORDS[i]).value);
+    const numMatch = String(raw || "").match(/\d+/);
+    if (numMatch) {
+      const parsed = parseInt(numMatch[0], 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return String(parsed);
+      }
+    }
+  }
+
+  const fallbackMatch = String(fallbackBlPcs || "").match(/\d+/);
+  return fallbackMatch ? fallbackMatch[0] : "1";
+}
+
+function extractDescriptionFromIvsiSheet(wsIvsi) {
+  const maxRow = wsIvsi.rowCount || IVSI_DESC_START_ROW;
   const lines = [];
-  for (let r = startRow; r <= endRow; r++) {
-    const label = getCellText(wsIvsi, "D", r);
-    const val = getCellText(wsIvsi, "E", r);
 
-    if (!label && !val) continue;
+  for (let r = IVSI_DESC_START_ROW; r <= maxRow; r++) {
+    let hasFreight = false;
+    for (let c = 0; c < IVSI_CHECK_COLS.length; c++) {
+      if (
+        getCellText(wsIvsi, IVSI_CHECK_COLS[c], r, {
+          keepTrailingColon: true,
+        }).includes("FREIGHT")
+      ) {
+        hasFreight = true;
+        break;
+      }
+    }
 
-    if (label && val) {
-      lines.push(`${label} ${val}`.replace(/\s+/g, " ").trim());
-    } else {
-      lines.push(label || val);
+    const parts = [];
+    for (let c = 0; c < IVSI_DESC_COLS.length; c++) {
+      const text = getCellText(wsIvsi, IVSI_DESC_COLS[c], r, {
+        keepTrailingColon: true,
+      });
+      if (text) parts.push(text);
+    }
+
+    lines.push(parts.join(" "));
+
+    if (hasFreight) {
+      break;
     }
   }
 
   return lines;
 }
 
-async function extractFromBaseSheet(filePath) {
+async function extractRecordsFromWorkbook(filePath) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(filePath);
 
-  const ws =
+  const wsBase =
     wb.getWorksheet(ivsiMap.sheet) ||
     wb.worksheets.find(
       (s) => s.name.toUpperCase() === String(ivsiMap.sheet).toUpperCase()
     );
 
-  if (!ws) {
+  if (!wsBase) {
     throw new Error(`Sheet "${ivsiMap.sheet}" not found in ${path.basename(filePath)}`);
   }
 
-  let dataRow = 2;
-  const checkCols = [
-    ivsiMap.invoiceNumber,
-    ivsiMap.bookingNumber,
-    ...(ivsiMap.shipper || []),
-  ];
-  const hasRow2 = checkCols.some((col) => col && getCellText(ws, col, 2) !== "");
-  if (!hasRow2) {
-    for (let r = 3; r <= Math.min(ws.rowCount, 20); r++) {
-      if (checkCols.some((col) => col && getCellText(ws, col, r) !== "")) {
-        dataRow = r;
-        break;
-      }
-    }
+  const ivsiSheets = getOrderedIvsiSheets(wb);
+  if (ivsiSheets.length === 0) {
+    throw new Error(`No "IVSI" worksheet found in ${path.basename(filePath)}`);
   }
 
-  const readCols = (cols) => (cols || []).map((col) => getCellText(ws, col, dataRow));
+  const baseFileName = path.parse(filePath).name;
+  const records = [];
 
-  const rawShipper = readCols(ivsiMap.shipper);
-  const rawConsignee = readCols(ivsiMap.consignee);
-  const rawNotify = readCols(ivsiMap.notify);
-  const rawDescription = readCols(ivsiMap.description);
-  const rawMark1 = readCols(ivsiMap.mark1);
+  for (let i = 0; i < ivsiSheets.length; i++) {
+    const { ws: wsIvsi, seq } = ivsiSheets[i];
+    const dataRow = seq + 1;
 
-  const ivsiDescription = extractDescriptionFromIvsi(wb);
-  const descriptionSource =
-    ivsiDescription.length > 0 ? ivsiDescription : rawDescription;
+    const readCols = (cols) =>
+      (cols || []).map((col) =>
+        getCellText(wsBase, col, dataRow, { keepTrailingColon: true })
+      );
 
-  const bookingNo = getCellText(ws, ivsiMap.bookingNumber, dataRow);
-  const blPcs = getCellText(ws, ivsiMap.blCopies, dataRow);
-  const innerCargo = ivsiMap.innerCargo
-    ? getCellText(ws, ivsiMap.innerCargo, dataRow)
-    : "";
+    const rawShipper = readCols(ivsiMap.shipper);
+    const rawConsignee = readCols(ivsiMap.consignee);
+    const rawNotify = readCols(ivsiMap.notify);
+    const rawDescription = readCols(ivsiMap.description);
+    const rawMark1 = readCols(ivsiMap.mark1);
 
-  const hasInnerCargo = Boolean(innerCargo);
-  const unitCode = hasInnerCargo ? "PK" : "NE";
-  const unitType = hasInnerCargo ? "PACKAGES" : "UNIT";
-  const noUnits = countChassisUnits(ws, blPcs);
-  const totalInWords = formatUnitsInWords(noUnits, unitType);
+    const shipperProcessed = processPartyLines(rawShipper, "*");
+    const consigneeProcessed = processPartyLines(rawConsignee, "**");
+    const notifyProcessed = processPartyLines(rawNotify, "***");
 
-  const localVessel = ivsiMap.localVessel
-    ? getCellText(ws, ivsiMap.localVessel, dataRow)
-    : "";
-  const oceanVessel = ivsiMap.oceanVessel
-    ? getCellText(ws, ivsiMap.oceanVessel, dataRow)
-    : "";
-  const explicitVoyage = ivsiMap.voyage
-    ? getCellText(ws, ivsiMap.voyage, dataRow)
-    : "";
-  const { vesselName, voyageNo } = parseVesselAndVoyage(
-    oceanVessel || localVessel,
-    explicitVoyage
-  );
-  const hsCode = extractHsCode(ws, dataRow, descriptionSource);
+    const allAddressOverflow = [
+      ...shipperProcessed.overflowLines,
+      ...consigneeProcessed.overflowLines,
+      ...notifyProcessed.overflowLines,
+    ];
 
-  const blIssuePlace = ivsiMap.blIssue
-    ? getCellText(ws, ivsiMap.blIssue, dataRow)
-    : "";
-  const blPaymentPlace = ivsiMap.blPayment
-    ? getCellText(ws, ivsiMap.blPayment, dataRow)
-    : "";
+    const ivsiDescriptionLines = extractDescriptionFromIvsiSheet(wsIvsi);
+    const descriptionSource =
+      ivsiDescriptionLines.length > 0 ? ivsiDescriptionLines : rawDescription;
 
-  const record = {
-    sourceFileName: path.parse(filePath).name,
-    dataRow,
-    bookingNo,
-    invoiceNo: getCellText(ws, ivsiMap.invoiceNumber, dataRow),
-    vessel: vesselName,
-    vesselCode: localVessel && localVessel !== vesselName ? localVessel : "",
-    voyage: voyageNo,
-    hsCode,
-    polCode: getCellText(ws, ivsiMap.portOfLoading, dataRow),
-    porName: getCellText(ws, ivsiMap.from, dataRow),
-    podCode: getCellText(ws, ivsiMap.portOfDischarge, dataRow),
-    podName: getCellText(ws, ivsiMap.forTranshipTo, dataRow),
-    fdCode: getCellText(ws, ivsiMap.finalDestination, dataRow),
-    blPcs,
-    blIssuePlace,
-    blPaymentPlace,
-    innerCargo,
-    noUnits,
-    totalInWords,
-    unitCode,
-    unitType,
-    weight: getCellText(ws, ivsiMap.weight, dataRow),
-    m3: getCellText(ws, ivsiMap.m3, dataRow),
-    lwh: getCellText(ws, ivsiMap.lwh, dataRow),
+    const { item1Lines, item2Lines, item3Lines } = buildItemBoxesWithFreight(
+      descriptionSource,
+      allAddressOverflow,
+      LINES_PER_ITEM_BOX,
+      3
+    );
 
-    shipperNameLines: toLinesMaxChars(rawShipper.slice(0, 1), 2),
-    shipperAddressLines: toLinesMaxChars(rawShipper.slice(1), 5),
-    consigneeNameLines: toLinesMaxChars(rawConsignee.slice(0, 1), 2),
-    consigneeAddressLines: toLinesMaxChars(rawConsignee.slice(1), 5),
-    notifyNameLines: toLinesMaxChars(rawNotify.slice(0, 1), 2),
-    notifyAddressLines: toLinesMaxChars(rawNotify.slice(1), 5),
-    item1Lines: toLinesMaxChars(descriptionSource, 25),
-    mark1Lines: toLinesMaxChars(rawMark1, 20),
-  };
+    const bookingNo = getCellText(wsBase, ivsiMap.bookingNumber, dataRow);
+    const blPcs = getCellText(wsBase, ivsiMap.blCopies, dataRow);
+    const innerCargo = ivsiMap.innerCargo
+      ? getCellText(wsBase, ivsiMap.innerCargo, dataRow)
+      : "";
 
-  console.log(`[RORO Extracted ${record.sourceFileName} @ row ${dataRow}]:`, {
-    bookingNo: record.bookingNo,
-    vessel: record.vessel,
-    vesselCode: record.vesselCode,
-    voyage: record.voyage,
-    polCode: record.polCode,
-    porName: record.porName,
-    podCode: record.podCode,
-    podName: record.podName,
-    blPaymentPlace: record.blPaymentPlace,
-    blIssuePlace: record.blIssuePlace,
-    hsCode: record.hsCode,
-    noUnits: record.noUnits,
-    totalInWords: record.totalInWords,
-    unitCode: record.unitCode,
-    unitType: record.unitType,
-  });
+    const hasInnerCargo = Boolean(innerCargo);
+    const unitCode = hasInnerCargo ? "PK" : "NE";
+    const unitType = hasInnerCargo ? "PACKAGES" : "UNIT";
+    const noUnits = extractUnitsFromIvsiSheet(wsIvsi, blPcs);
+    const totalInWords = formatUnitsInWords(noUnits, unitType);
 
-  return record;
+    const localVessel = ivsiMap.localVessel
+      ? getCellText(wsBase, ivsiMap.localVessel, dataRow)
+      : "";
+    const oceanVessel = ivsiMap.oceanVessel
+      ? getCellText(wsBase, ivsiMap.oceanVessel, dataRow)
+      : "";
+    const explicitVoyage = ivsiMap.voyage
+      ? getCellText(wsBase, ivsiMap.voyage, dataRow)
+      : "";
+    const { vesselName, voyageNo } = parseVesselAndVoyage(
+      oceanVessel || localVessel,
+      explicitVoyage
+    );
+    const hsCode = extractHsCode(wsBase, dataRow, descriptionSource);
+
+    const blIssuePlace = ivsiMap.blIssue
+      ? getCellText(wsBase, ivsiMap.blIssue, dataRow)
+      : "";
+    const blPaymentPlace = ivsiMap.blPayment
+      ? getCellText(wsBase, ivsiMap.blPayment, dataRow)
+      : "";
+
+    const outputBaseName =
+      ivsiSheets.length > 1
+        ? `${baseFileName}_${wsIvsi.name.trim()}`
+        : baseFileName;
+
+    const record = {
+      sourceFileName: outputBaseName,
+      ivsiSheetName: wsIvsi.name,
+      dataRow,
+      bookingNo,
+      invoiceNo: getCellText(wsBase, ivsiMap.invoiceNumber, dataRow),
+      vessel: vesselName,
+      vesselCode: localVessel && localVessel !== vesselName ? localVessel : "",
+      voyage: voyageNo,
+      hsCode,
+      polCode: getCellText(wsBase, ivsiMap.portOfLoading, dataRow),
+      porName: getCellText(wsBase, ivsiMap.from, dataRow),
+      podCode: getCellText(wsBase, ivsiMap.portOfDischarge, dataRow),
+      podName: getCellText(wsBase, ivsiMap.forTranshipTo, dataRow),
+      fdCode: getCellText(wsBase, ivsiMap.finalDestination, dataRow),
+      blPcs,
+      blIssuePlace,
+      blPaymentPlace,
+      innerCargo,
+      noUnits,
+      totalInWords,
+      unitCode,
+      unitType,
+      weight: getCellText(wsBase, ivsiMap.weight, dataRow),
+      m3: getCellText(wsBase, ivsiMap.m3, dataRow),
+      lwh: getCellText(wsBase, ivsiMap.lwh, dataRow),
+
+      shipperNameLines: shipperProcessed.nameLines,
+      shipperAddressLines: shipperProcessed.addressLines,
+      consigneeNameLines: consigneeProcessed.nameLines,
+      consigneeAddressLines: consigneeProcessed.addressLines,
+      notifyNameLines: notifyProcessed.nameLines,
+      notifyAddressLines: notifyProcessed.addressLines,
+      item1Lines,
+      item2Lines,
+      item3Lines,
+      mark1Lines: toLinesMaxChars(rawMark1, 20),
+    };
+
+    console.log(
+      `[RORO Description ${record.sourceFileName} (${wsIvsi.name} -> BASE row ${dataRow})]:`,
+      {
+        noUnits: record.noUnits,
+        totalInWords: record.totalInWords,
+        addressOverflowCount: allAddressOverflow.length,
+        item1Lines: record.item1Lines,
+        hasItem2: record.item2Lines.some(Boolean),
+        hasItem3: record.item3Lines.some(Boolean),
+      }
+    );
+
+    records.push(record);
+  }
+
+  return records;
 }
 
 function buildAclRoroCellUpdates(record, carrierName = "") {
@@ -535,6 +709,8 @@ function buildAclRoroCellUpdates(record, carrierName = "") {
     record.notifyAddressLines
   );
   pushColumnRange(ACL_RORO_MAP.soDescription.itemNo1Range, record.item1Lines);
+  pushColumnRange(ACL_RORO_MAP.soDescription.itemNo2Range, record.item2Lines);
+  pushColumnRange(ACL_RORO_MAP.soDescription.itemNo3Range, record.item3Lines);
   pushColumnRange(ACL_RORO_MAP.marks.mark1Range, record.mark1Lines);
 
   return aclCells;
@@ -795,7 +971,8 @@ async function createOutputZip(stagedFiles, zipOutPathArg) {
   const pdfFolder = zip.folder("PDF");
   const txtFolder = zip.folder("TXT");
 
-  for (const item of stagedFiles) {
+  for (let i = 0; i < stagedFiles.length; i++) {
+    const item = stagedFiles[i];
     const [pdfBuf, txtBuf] = await Promise.all([
       fsp.readFile(item.pdfSourcePath),
       fsp.readFile(item.txtSourcePath),
@@ -832,14 +1009,18 @@ class AclRoroGeneratorService {
   async _runBatch({ inputFolder, zipOutPath, carrierName = "" }) {
     const resolvedZipOut = resolveZipOutPath(zipOutPath);
     const entries = await fsp.readdir(inputFolder, { withFileTypes: true });
-    const excelFiles = entries
-      .filter(
-        (e) =>
-          e.isFile() &&
-          !e.name.startsWith("~$") &&
-          /\.(xlsx|xls|xlsm)$/i.test(e.name)
-      )
-      .map((e) => path.join(inputFolder, e.name));
+    const excelFiles = [];
+
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (
+        e.isFile() &&
+        !e.name.startsWith("~$") &&
+        /\.(xlsx|xls|xlsm)$/i.test(e.name)
+      ) {
+        excelFiles.push(path.join(inputFolder, e.name));
+      }
+    }
 
     if (excelFiles.length === 0) {
       throw new Error(`No Excel files found in folder: ${inputFolder}`);
@@ -853,16 +1034,19 @@ class AclRoroGeneratorService {
       const jobs = [];
 
       for (let i = 0; i < excelFiles.length; i++) {
-        const record = await extractFromBaseSheet(excelFiles[i]);
-        const aclCells = buildAclRoroCellUpdates(record, cleanCarrier);
-        const jobTempDir = path.join(workRoot, `job_${i}`);
-        await fsp.mkdir(jobTempDir, { recursive: true });
+        const workbookRecords = await extractRecordsFromWorkbook(excelFiles[i]);
+        for (let r = 0; r < workbookRecords.length; r++) {
+          const record = workbookRecords[r];
+          const aclCells = buildAclRoroCellUpdates(record, cleanCarrier);
+          const jobTempDir = path.join(workRoot, `job_${jobs.length}`);
+          await fsp.mkdir(jobTempDir, { recursive: true });
 
-        jobs.push({
-          baseName: record.sourceFileName,
-          jobTempDir,
-          aclCells,
-        });
+          jobs.push({
+            baseName: record.sourceFileName,
+            jobTempDir,
+            aclCells,
+          });
+        }
       }
 
       const vbsCode = buildMinimalBatchVbScript({
@@ -885,7 +1069,8 @@ class AclRoroGeneratorService {
       }
 
       const stagedFiles = [];
-      for (const job of jobs) {
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i];
         const outEntries = await fsp.readdir(job.jobTempDir);
         const txtFile = outEntries.find((f) => /\.txt$/i.test(f));
         const pdfFile = outEntries.find((f) => /\.pdf$/i.test(f));
@@ -934,6 +1119,6 @@ async function processAclRoroFolder({
 module.exports = {
   AclRoroGeneratorService,
   processAclRoroFolder,
-  extractFromBaseSheet,
+  extractRecordsFromWorkbook,
   buildAclRoroCellUpdates,
 };
