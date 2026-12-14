@@ -5,6 +5,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const ExcelJS = require("exceljs");
 const JSZip = require("jszip");
+const { PDFDocument } = require("pdf-lib");
 
 const ivsiMap = require("../services/ivsiMap");
 const { ACL_RORO_MAP } = require("../services/aclRoroMap");
@@ -17,6 +18,7 @@ const IVSI_DESC_START_ROW = 37;
 const IVSI_CHECK_COLS = ["A", "B", "C", "D", "E", "F", "G"];
 const IVSI_DESC_COLS = ["D", "E", "F", "G"];
 const IVSI_UNIT_COORDS = ["C38", "C58", "C68"];
+const ITEMS_OVERFLOW_PDF_NAME = "items_page2.pdf";
 
 const NUMBER_WORDS = {
   1: "ONE",
@@ -48,7 +50,17 @@ const INVALID_TOKENS = new Set([
   "#REF!",
   "#VALUE!",
   "#NAME?",
+  "#NUM!",
+  "#DIV/0!",
+  "#NULL!",
 ]);
+
+function sanitizeFileToken(val) {
+  return String(val || "")
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function unwrapExcelCellValue(value) {
   if (value === null || value === undefined) return "";
@@ -58,7 +70,9 @@ function unwrapExcelCellValue(value) {
     let out = "";
     for (let i = 0; i < value.richText.length; i++) {
       const part = value.richText[i];
-      out += unwrapExcelCellValue(part && part.text !== undefined ? part.text : part);
+      out += unwrapExcelCellValue(
+        part && part.text !== undefined ? part.text : part
+      );
     }
     return out;
   }
@@ -115,7 +129,7 @@ function normalizeValue(val, { keepDecimals = null, keepAsString = true } = {}) 
 
 function formatUnitsInWords(noUnits, unitType = "UNIT") {
   const n = parseInt(String(noUnits || "").trim(), 10);
-  if (!Number.isFinite(n) || n <= 0) return "";
+  if (!Number.isFinite(n) || n <= 0) return "ONE (1) UNIT(S) ONLY";
   const word = NUMBER_WORDS[n] || String(n);
   const cleanType = sanitizeAscii(unitType) || "UNIT";
   const label = cleanType === "PACKAGES" ? "PACKAGE(S)" : "UNIT(S)";
@@ -238,10 +252,6 @@ function processPartyLines(rawCols, overflowMarker = "*") {
   return { nameLines, addressLines, overflowLines };
 }
 
-/**
- * Distributes description lines + address overflow across up to 3 item boxes
- * (25 lines each). Places FREIGHT on the last line (index 24) of every active box.
- */
 function buildItemBoxesWithFreight(
   sourceList,
   addressOverflowLines = [],
@@ -267,40 +277,56 @@ function buildItemBoxesWithFreight(
   }
 
   const wrappedBody = collectWrappedLines(bodyItems, MAX_LINE_CHARS);
-  const bodySlotsPerBox = freightLine
-    ? Math.max(0, linesPerBox - 1)
-    : linesPerBox;
   const freightText = freightLine
     ? wrapSingleLineMaxChars(freightLine, MAX_LINE_CHARS)[0] ||
       freightLine.slice(0, MAX_LINE_CHARS)
     : "";
 
-  const boxes = [];
+  const boxes = Array.from({ length: maxBoxes }, () =>
+    new Array(linesPerBox).fill("")
+  );
+
   let cursor = 0;
+  let lastActiveBox = 0;
 
   for (let b = 0; b < maxBoxes; b++) {
-    // Always fill box 0; fill later boxes only when body lines remain
-    if (b > 0 && cursor >= wrappedBody.length) {
-      boxes.push(new Array(linesPerBox).fill(""));
-      continue;
+    if (cursor >= wrappedBody.length && b > 0) {
+      break;
     }
-
-    const box = new Array(linesPerBox).fill("");
-    for (let s = 0; s < bodySlotsPerBox && cursor < wrappedBody.length; s++, cursor++) {
-      box[s] = wrappedBody[cursor];
+    lastActiveBox = b;
+    for (let s = 0; s < linesPerBox && cursor < wrappedBody.length; s++, cursor++) {
+      boxes[b][s] = wrappedBody[cursor];
     }
-
-    if (freightText) {
-      box[linesPerBox - 1] = freightText;
-    }
-
-    boxes.push(box);
   }
+
+  if (freightText) {
+    const targetBox = boxes[lastActiveBox];
+    let lastUsedIdx = -1;
+    for (let s = linesPerBox - 1; s >= 0; s--) {
+      if (String(targetBox[s] || "").trim() !== "") {
+        lastUsedIdx = s;
+        break;
+      }
+    }
+
+    if (lastUsedIdx + 1 < linesPerBox) {
+      targetBox[lastUsedIdx + 1] = freightText;
+    } else if (lastActiveBox + 1 < maxBoxes) {
+      boxes[lastActiveBox + 1][0] = freightText;
+    } else {
+      targetBox[linesPerBox - 1] = freightText;
+    }
+  }
+
+  const hasOverflow =
+    boxes[1].some((line) => String(line || "").trim() !== "") ||
+    boxes[2].some((line) => String(line || "").trim() !== "");
 
   return {
     item1Lines: boxes[0],
     item2Lines: boxes[1],
     item3Lines: boxes[2],
+    hasOverflow,
   };
 }
 
@@ -496,14 +522,17 @@ async function extractRecordsFromWorkbook(filePath) {
     const descriptionSource =
       ivsiDescriptionLines.length > 0 ? ivsiDescriptionLines : rawDescription;
 
-    const { item1Lines, item2Lines, item3Lines } = buildItemBoxesWithFreight(
-      descriptionSource,
-      allAddressOverflow,
-      LINES_PER_ITEM_BOX,
-      3
-    );
+    const { item1Lines, item2Lines, item3Lines, hasOverflow } =
+      buildItemBoxesWithFreight(
+        descriptionSource,
+        allAddressOverflow,
+        LINES_PER_ITEM_BOX,
+        3
+      );
 
-    const bookingNo = getCellText(wsBase, ivsiMap.bookingNumber, dataRow);
+    const bookingNo = sanitizeFileToken(
+      getCellText(wsBase, ivsiMap.bookingNumber, dataRow)
+    );
     const blPcs = getCellText(wsBase, ivsiMap.blCopies, dataRow);
     const innerCargo = ivsiMap.innerCargo
       ? getCellText(wsBase, ivsiMap.innerCargo, dataRow)
@@ -537,10 +566,36 @@ async function extractRecordsFromWorkbook(filePath) {
       ? getCellText(wsBase, ivsiMap.blPayment, dataRow)
       : "";
 
+    const rawFrom = ivsiMap.from
+      ? getCellText(wsBase, ivsiMap.from, dataRow)
+      : "";
+    const rawPol = ivsiMap.portOfLoading
+      ? getCellText(wsBase, ivsiMap.portOfLoading, dataRow)
+      : "";
+    const rawPod = ivsiMap.portOfDischarge
+      ? getCellText(wsBase, ivsiMap.portOfDischarge, dataRow)
+      : "";
+    const rawTranship = ivsiMap.forTranshipTo
+      ? getCellText(wsBase, ivsiMap.forTranshipTo, dataRow)
+      : "";
+    const fdCode = ivsiMap.finalDestination
+      ? getCellText(wsBase, ivsiMap.finalDestination, dataRow)
+      : "";
+
+    const porName = rawFrom || rawPol;
+    const podName = rawTranship || rawPod;
+    const polCode = rawPol;
+    const podCode = rawPod;
+
     const outputBaseName =
       ivsiSheets.length > 1
         ? `${baseFileName}_${wsIvsi.name.trim()}`
         : baseFileName;
+
+    const safeShipperNameLines = [...shipperProcessed.nameLines];
+    if (safeShipperNameLines[0]) {
+      safeShipperNameLines[0] = sanitizeFileToken(safeShipperNameLines[0]);
+    }
 
     const record = {
       sourceFileName: outputBaseName,
@@ -552,11 +607,11 @@ async function extractRecordsFromWorkbook(filePath) {
       vesselCode: localVessel && localVessel !== vesselName ? localVessel : "",
       voyage: voyageNo,
       hsCode,
-      polCode: getCellText(wsBase, ivsiMap.portOfLoading, dataRow),
-      porName: getCellText(wsBase, ivsiMap.from, dataRow),
-      podCode: getCellText(wsBase, ivsiMap.portOfDischarge, dataRow),
-      podName: getCellText(wsBase, ivsiMap.forTranshipTo, dataRow),
-      fdCode: getCellText(wsBase, ivsiMap.finalDestination, dataRow),
+      polCode,
+      porName,
+      podCode,
+      podName,
+      fdCode,
       blPcs,
       blIssuePlace,
       blPaymentPlace,
@@ -569,7 +624,7 @@ async function extractRecordsFromWorkbook(filePath) {
       m3: getCellText(wsBase, ivsiMap.m3, dataRow),
       lwh: getCellText(wsBase, ivsiMap.lwh, dataRow),
 
-      shipperNameLines: shipperProcessed.nameLines,
+      shipperNameLines: safeShipperNameLines,
       shipperAddressLines: shipperProcessed.addressLines,
       consigneeNameLines: consigneeProcessed.nameLines,
       consigneeAddressLines: consigneeProcessed.addressLines,
@@ -578,20 +633,9 @@ async function extractRecordsFromWorkbook(filePath) {
       item1Lines,
       item2Lines,
       item3Lines,
+      hasOverflow,
       mark1Lines: toLinesMaxChars(rawMark1, 20),
     };
-
-    console.log(
-      `[RORO Description ${record.sourceFileName} (${wsIvsi.name} -> BASE row ${dataRow})]:`,
-      {
-        noUnits: record.noUnits,
-        totalInWords: record.totalInWords,
-        addressOverflowCount: allAddressOverflow.length,
-        item1Lines: record.item1Lines,
-        hasItem2: record.item2Lines.some(Boolean),
-        hasItem3: record.item3Lines.some(Boolean),
-      }
-    );
 
     records.push(record);
   }
@@ -626,19 +670,28 @@ function buildAclRoroCellUpdates(record, carrierName = "") {
   pushAcl(ACL_RORO_MAP.vesselDetails.code, record.vesselCode);
   pushAcl(ACL_RORO_MAP.vesselDetails.voy, record.voyage);
 
-  pushAcl(ACL_RORO_MAP.vesselDetails.porName, record.porName);
-  pushAcl(ACL_RORO_MAP.vesselDetails.podName, record.podName);
-  pushAcl(ACL_RORO_MAP.vesselDetails.fdCode, record.fdCode);
+  const vd = ACL_RORO_MAP.vesselDetails || {};
+  const effectivePorName = record.porName || "YOKOHAMA, JAPAN";
+  const effectivePodName = record.podName || "";
+
+  pushAcl(vd.porName, effectivePorName, { keepAsString: true });
+  pushAcl(vd.polCode, record.polCode, { keepAsString: true });
+  pushAcl(vd.podName, effectivePodName, { keepAsString: true });
+  pushAcl(vd.podCode, record.podCode, { keepAsString: true });
+  pushAcl(vd.fdCode, record.fdCode, { keepAsString: true });
+
+  const pay = ACL_RORO_MAP.payments || {};
+  const effectivePrepaidLoc =
+    record.blPaymentPlace || record.blIssuePlace || "TOKYO, JAPAN";
+  const effectiveBlPlace =
+    record.blIssuePlace || record.blPaymentPlace || effectivePrepaidLoc;
 
   pushAcl(ACL_RORO_MAP.itemDetails?.item1?.noUnits, record.noUnits, {
     keepAsString: false,
   });
-  pushAcl(ACL_RORO_MAP.payments?.noOfUnits, record.noUnits, {
-    keepAsString: false,
-  });
-  pushAcl(ACL_RORO_MAP.payments?.totalInWords, record.totalInWords, {
-    keepAsString: true,
-  });
+  pushAcl(pay.noUnits, record.noUnits, { keepAsString: false });
+  pushAcl(pay.noOfUnits, record.noUnits, { keepAsString: false });
+  pushAcl(pay.totalInWords, record.totalInWords, { keepAsString: true });
 
   pushAcl(ACL_RORO_MAP.itemDetails?.item1?.unitCode, record.unitCode, {
     keepAsString: true,
@@ -650,34 +703,19 @@ function buildAclRoroCellUpdates(record, carrierName = "") {
     keepAsString: true,
   });
 
-  pushAcl(ACL_RORO_MAP.payments?.noUnits, record.noUnits, {
-    keepAsString: false,
-  });
-  pushAcl(ACL_RORO_MAP.payments?.unitCode, record.unitCode, {
-    keepAsString: true,
-  });
-  pushAcl(ACL_RORO_MAP.payments?.unitType, record.unitType, {
-    keepAsString: true,
-  });
-  pushAcl(ACL_RORO_MAP.payments?.hsCode, record.hsCode, {
-    keepAsString: true,
-  });
+  pushAcl(pay.unitCode, record.unitCode, { keepAsString: true });
+  pushAcl(pay.unitType, record.unitType, { keepAsString: true });
+  pushAcl(pay.hsCode, record.hsCode, { keepAsString: true });
 
-  pushAcl(ACL_RORO_MAP.payments?.prepaidLocation, record.blPaymentPlace, {
-    keepAsString: true,
-  });
-  pushAcl(ACL_RORO_MAP.payments?.blPlaceName, record.blIssuePlace, {
-    keepAsString: true,
-  });
+  pushAcl(pay.prepaidLocation, effectivePrepaidLoc, { keepAsString: true });
+  pushAcl(pay.blPlaceName, effectiveBlPlace, { keepAsString: true });
 
   pushAcl(ACL_RORO_MAP.itemDetails.item1.weight, record.weight, {
     keepAsString: false,
   });
   pushAcl(ACL_RORO_MAP.itemDetails.item1.m3, record.m3, { keepDecimals: 3 });
-  pushAcl(ACL_RORO_MAP.payments.weight, record.weight, {
-    keepAsString: false,
-  });
-  pushAcl(ACL_RORO_MAP.payments.m3, record.m3, { keepDecimals: 3 });
+  pushAcl(pay.weight, record.weight, { keepAsString: false });
+  pushAcl(pay.m3, record.m3, { keepDecimals: 3 });
 
   const pushColumnRange = (rangeStr, lines) => {
     if (!rangeStr) return;
@@ -716,9 +754,24 @@ function buildAclRoroCellUpdates(record, carrierName = "") {
   return aclCells;
 }
 
-function buildMinimalBatchVbScript({ templatePath, jobs }) {
+function buildFastBatchVbScript({ templatePath, jobs }) {
+  const templateExt = path.extname(templatePath) || ".xlsm";
+
   const jobBlocks = jobs
     .map((job, idx) => {
+      const resolvedJobDir = path.resolve(job.jobTempDir);
+      const jobDirWithSlash = resolvedJobDir.endsWith("\\")
+        ? resolvedJobDir
+        : `${resolvedJobDir}\\`;
+      const safeBaseName = sanitizeFileToken(job.baseName) || `JOB_${idx + 1}`;
+      const txtOutPath = path.join(resolvedJobDir, `${safeBaseName}.txt`);
+      const pdfOutPath = path.join(resolvedJobDir, `${safeBaseName}.pdf`);
+      const itemsPdfPath = path.join(resolvedJobDir, ITEMS_OVERFLOW_PDF_NAME);
+      const excelCopyPath = path.join(
+        resolvedJobDir,
+        `${safeBaseName}${templateExt}`
+      );
+
       const writeLines = job.aclCells
         .map((c) => {
           const rhs =
@@ -729,51 +782,271 @@ function buildMinimalBatchVbScript({ templatePath, jobs }) {
         })
         .join("\r\n");
 
+      const overflowExportBlock = job.hasOverflow
+        ? `
+  WScript.Echo "STEP [" & curJob & "]: ExportItemsOverflow"
+  ExportItemsOverflow wsItems, ${vbsStr(itemsPdfPath)}`
+        : "";
+
       return `
   ' --- JOB ${idx + 1}: ${job.baseName} ---
+  Err.Clear
   curJob = ${vbsStr(job.baseName)}
+  WScript.Echo "STEP [" & curJob & "]: ClearInputs"
   ClearInputs wsAcl
 ${writeLines}
-  SetCell wsAcl, "AP2", ${vbsStr(job.jobTempDir)}
+  SetMergedOrCell wsAcl, "AP2", ${vbsStr(jobDirWithSlash)}
+  EnsureSafeNamingFields wsAcl, ${vbsStr(safeBaseName)}
 
   SnapDropdown wsAcl, "L22"
   SnapDropdown wsAcl, "L26"
+  SnapDropdown wsAcl, "O80"
   SnapDropdown wsAcl, "O82"
   SnapDropdown wsAcl, "O84"
+  SnapDropdownAllInRange wsAcl, "A1:AZ120"
 
-  wsAcl.Activate
-  xl.CalculateFull
+  WScript.Echo "STEP [" & curJob & "]: Calculate #1"
+  xl.Calculate
 
+  WScript.Echo "STEP [" & curJob & "]: Run Item/Party/Mark macros"
   xl.Run wbRef & "!ShipperConsgineeNotify"
   xl.Run wbRef & "!ItemOne"
   xl.Run wbRef & "!ItemTwo"
   xl.Run wbRef & "!ItemThree"
   xl.Run wbRef & "!MarkOne"
 
+  SnapDropdown wsAcl, "L22"
+  SnapDropdown wsAcl, "L26"
+  SnapDropdown wsAcl, "O80"
   SnapDropdown wsAcl, "O82"
   SnapDropdown wsAcl, "O84"
-  xl.CalculateFull
+  WScript.Echo "STEP [" & curJob & "]: Calculate #2"
+  xl.Calculate
+
+  ResolveErrorCellsFast wsAcl
+
+  Err.Clear
+  WScript.Echo "STEP [" & curJob & "]: CreateTextFile"
   xl.Run wbRef & "!CreateTextFile"
+  If Err.Number <> 0 Then
+    WScript.Echo "WARN [" & curJob & "]: CreateTextFile fallback -> (" & Err.Number & ") " & Err.Description
+    Err.Clear
+    WriteOutputTextDirect wb.Worksheets("OUTPUT"), ${vbsStr(txtOutPath)}
+    ExportSoPdfDirect wb.Worksheets("SO"), ${vbsStr(pdfOutPath)}
+  End If
+${overflowExportBlock}
+  WScript.Echo "STEP [" & curJob & "]: SaveCopyAs"
+  wb.SaveCopyAs ${vbsStr(excelCopyPath)}
 
   If Err.Number <> 0 Then
     WScript.Echo "JOB_ERROR [" & curJob & "]: (" & Err.Number & ") " & Err.Description
     SafeQuit
     WScript.Quit 1
   End If
+  WScript.Echo "DONE [" & curJob & "]"
 `;
     })
     .join("\r\n");
 
   return `Option Explicit
 
-Dim xl, wb, wbRef, wsAcl, curJob
+Dim xl, wb, wbRef, wsAcl, wsItems, curJob
+
+Function SafeStr(ByVal v)
+  SafeStr = ""
+  On Error Resume Next
+  If IsError(v) Or IsNull(v) Or IsEmpty(v) Then
+    SafeStr = ""
+    Exit Function
+  End If
+  SafeStr = CStr(v)
+  If Err.Number <> 0 Then
+    Err.Clear
+    SafeStr = ""
+  End If
+End Function
+
+Function IsErrToken(ByVal s)
+  Dim u
+  u = UCase(Trim(SafeStr(s)))
+  IsErrToken = (u = "" Or InStr(u, "#VALUE!") > 0 Or InStr(u, "#N/A") > 0 Or _
+    InStr(u, "#REF!") > 0 Or InStr(u, "#NAME?") > 0 Or InStr(u, "#NUM!") > 0 Or _
+    InStr(u, "#DIV/0!") > 0 Or InStr(u, "#NULL!") > 0)
+End Function
+
+Function HasExcelError(ByVal v)
+  Dim s
+  HasExcelError = False
+  On Error Resume Next
+  If IsError(v) Then
+    HasExcelError = True
+    Exit Function
+  End If
+  s = UCase(Trim(SafeStr(v)))
+  If InStr(s, "#N/A") > 0 Or InStr(s, "#VALUE!") > 0 Or InStr(s, "#REF!") > 0 Or _
+     InStr(s, "#NAME?") > 0 Or InStr(s, "#NUM!") > 0 Or InStr(s, "#DIV/0!") > 0 Or _
+     InStr(s, "#NULL!") > 0 Then
+    HasExcelError = True
+  End If
+  Err.Clear
+End Function
+
+Sub ClearIfErrorCell(ByVal ws, ByVal addr)
+  Dim rng, target
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
+  Set rng = ws.Range(addr)
+  If rng Is Nothing Then Exit Sub
+  If rng.MergeCells Then
+    Set target = rng.MergeArea.Cells(1, 1)
+  Else
+    Set target = rng
+  End If
+  If Not target.HasFormula And HasExcelError(target.Value) Then
+    target.Value = ""
+  End If
+  Err.Clear
+End Sub
+
+Sub ResolveErrorCellsFast(ByVal ws)
+  Dim addrs, i
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
+  addrs = Array("O86", "O88", "O90", "O92", "O94", "O96", "O98", "O100", "W86", "W88", "W90", "W92", "W94", "W96", "W98", "W100")
+  For i = 0 To UBound(addrs)
+    ClearIfErrorCell ws, addrs(i)
+  Next
+  Err.Clear
+End Sub
+
+Function SanitizeToken(ByVal rawVal, ByVal fallbackVal)
+  Dim s, ch, i, outStr
+  s = Trim(SafeStr(rawVal))
+  If IsErrToken(s) Then s = Trim(SafeStr(fallbackVal))
+  outStr = ""
+  For i = 1 To Len(s)
+    ch = Mid(s, i, 1)
+    If InStr("<>:""/\\|?*", ch) > 0 Or Asc(ch) < 32 Then
+      outStr = outStr & "-"
+    Else
+      outStr = outStr & ch
+    End If
+  Next
+  outStr = Trim(outStr)
+  If outStr = "" Then outStr = "DOC"
+  SanitizeToken = outStr
+End Function
+
+Sub SetMergedOrCell(ByVal ws, ByVal addr, ByVal cellVal)
+  Dim rng, target
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
+  Set rng = ws.Range(addr)
+  If rng Is Nothing Then Exit Sub
+  If rng.MergeCells Then
+    Set target = rng.MergeArea.Cells(1, 1)
+  Else
+    Set target = rng
+  End If
+  If Not target.HasFormula Then
+    target.Value = cellVal
+  End If
+  Err.Clear
+End Sub
+
+Sub EnsureSafeNamingFields(ByVal ws, ByVal fallbackToken)
+  Dim ap4, ap5, ap6
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
+  Set ap4 = ws.Range("AP4").MergeArea.Cells(1, 1)
+  If Not ap4.HasFormula And IsErrToken(ap4.Value) Then
+    ap4.Value = SanitizeToken(ws.Range("V4").MergeArea.Cells(1, 1).Value, fallbackToken)
+  End If
+
+  Set ap5 = ws.Range("AP5").MergeArea.Cells(1, 1)
+  If Not ap5.HasFormula And IsErrToken(ap5.Value) Then
+    ap5.Value = SanitizeToken(ws.Range("B11").MergeArea.Cells(1, 1).Value, fallbackToken)
+  End If
+
+  Set ap6 = ws.Range("AP6").MergeArea.Cells(1, 1)
+  If Not ap6.HasFormula And IsErrToken(ap6.Value) Then
+    ap6.Value = "NCP160-0070830"
+  End If
+  Err.Clear
+End Sub
+
+Sub WriteOutputTextDirect(ByVal wsOut, ByVal txtPath)
+  Dim fs, stream, r
+  On Error Resume Next
+  If wsOut Is Nothing Then Exit Sub
+  Set fs = CreateObject("Scripting.FileSystemObject")
+  Set stream = fs.CreateTextFile(txtPath, True, False)
+  For r = 1 To 870
+    stream.WriteLine SafeStr(wsOut.Range("A" & r).Value)
+  Next
+  stream.Close
+  Set stream = Nothing
+  Set fs = Nothing
+  Err.Clear
+End Sub
+
+Sub ExportSoPdfDirect(ByVal wsSo, ByVal pdfPath)
+  On Error Resume Next
+  If wsSo Is Nothing Then Exit Sub
+  wsSo.ExportAsFixedFormat 0, pdfPath, 0, True, False, , , False
+  Err.Clear
+End Sub
+
+Sub ExportItemsOverflow(ByVal wsIt, ByVal outPdfPath)
+  On Error Resume Next
+  Dim r, c, lastContentRow, boxSize, lastPrintRow, cellVal
+  If wsIt Is Nothing Then Exit Sub
+  If Trim(CStr(outPdfPath)) = "" Then Exit Sub
+
+  boxSize = 26
+  lastContentRow = 26
+
+  For r = 2 To 200
+    For c = 2 To 26
+      cellVal = Trim(SafeStr(wsIt.Cells(r, c).Value))
+      If cellVal <> "" And Left(cellVal, 1) <> "#" Then
+        If r > lastContentRow Then
+          lastContentRow = r
+        End If
+      End If
+    Next
+  Next
+
+  If lastContentRow <= 2 Then
+    lastPrintRow = 26
+  Else
+    lastPrintRow = ((Int((lastContentRow - 2) / boxSize) + 1) * boxSize) + 1
+  End If
+
+  wsIt.PageSetup.PrintArea = "$B$1:$AU$" & lastPrintRow
+  Err.Clear
+  wsIt.PageSetup.Zoom = False
+  Err.Clear
+  wsIt.PageSetup.FitToPagesWide = 1
+  Err.Clear
+  wsIt.PageSetup.FitToPagesTall = 0
+  Err.Clear
+
+  wsIt.ExportAsFixedFormat 0, outPdfPath, 0, True, False
+  Err.Clear
+End Sub
 
 Sub SafeQuit()
   On Error Resume Next
+  If Not xl Is Nothing Then
+    xl.ScreenUpdating = True
+    xl.EnableEvents = True
+  End If
   If Not wb Is Nothing Then
     wb.Close False
     Set wb = Nothing
   End If
+  Set wsItems = Nothing
   Set wsAcl = Nothing
   If Not xl Is Nothing Then
     xl.Quit
@@ -783,18 +1056,25 @@ End Sub
 
 Sub SetCell(ByVal ws, ByVal addr, ByVal cellVal)
   Dim rng
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
   Set rng = ws.Range(addr)
+  If rng Is Nothing Then Exit Sub
   If rng.HasFormula Then Exit Sub
   If rng.MergeCells Then
     rng.MergeArea.Cells(1, 1).Value = cellVal
   Else
     rng.Value = cellVal
   End If
+  Err.Clear
 End Sub
 
 Sub ClearRange(ByVal ws, ByVal rangeAddr)
   Dim rng, cellItem, topLeft
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
   Set rng = ws.Range(rangeAddr)
+  If rng Is Nothing Then Exit Sub
   For Each cellItem In rng.Cells
     If Not cellItem.HasFormula Then
       If cellItem.MergeCells Then
@@ -805,11 +1085,13 @@ Sub ClearRange(ByVal ws, ByVal rangeAddr)
       End If
     End If
   Next
+  Err.Clear
 End Sub
 
 Function NormalizeMatchText(ByVal txt)
   Dim s
-  s = UCase(Trim(CStr(txt)))
+  On Error Resume Next
+  s = UCase(Trim(SafeStr(txt)))
   s = Replace(s, vbCr, " ")
   s = Replace(s, vbLf, " ")
   Do While InStr(s, "  ") > 0
@@ -819,13 +1101,15 @@ Function NormalizeMatchText(ByVal txt)
     s = Left(s, Len(s) - 1)
   Loop
   NormalizeMatchText = s
+  Err.Clear
 End Function
 
 Function MatchTextAgainstValue(ByVal rawVal, ByVal candidateVal)
   Dim target, normTarget, cand, normCand
+  On Error Resume Next
   MatchTextAgainstValue = ""
-  target = Trim(CStr(rawVal))
-  cand = Trim(CStr(candidateVal))
+  target = Trim(SafeStr(rawVal))
+  cand = Trim(SafeStr(candidateVal))
   If target = "" Or cand = "" Then Exit Function
 
   normTarget = NormalizeMatchText(target)
@@ -837,17 +1121,19 @@ Function MatchTextAgainstValue(ByVal rawVal, ByVal candidateVal)
          InStr(1, normTarget, normCand, vbTextCompare) = 1 Then
     MatchTextAgainstValue = cand
   End If
+  Err.Clear
 End Function
 
 Function SnapRangeCandidates(ByVal curVal, ByVal candidateRange)
   Dim cellItem, matched
+  On Error Resume Next
   SnapRangeCandidates = ""
   If candidateRange Is Nothing Then Exit Function
   If candidateRange.Cells.Count > 2000 Then Exit Function
 
   For Each cellItem In candidateRange.Cells
     If NormalizeMatchText(cellItem.Value) = NormalizeMatchText(curVal) Then
-      SnapRangeCandidates = Trim(CStr(cellItem.Value))
+      SnapRangeCandidates = Trim(SafeStr(cellItem.Value))
       Exit Function
     End If
   Next
@@ -859,24 +1145,27 @@ Function SnapRangeCandidates(ByVal curVal, ByVal candidateRange)
       Exit Function
     End If
   Next
+  Err.Clear
 End Function
 
 Sub SnapDropdown(ByVal ws, ByVal addr)
   Dim rng, f1, cleanFormula, parts, partItem, matched, curVal, bangPos, sheetPart, addrPart, refSheet, refRange, fallbackRange
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
   Set rng = ws.Range(addr)
+  If rng Is Nothing Then Exit Sub
   If rng.MergeCells Then Set rng = rng.MergeArea.Cells(1, 1)
 
   If rng.HasFormula Then Exit Sub
 
-  curVal = Trim(CStr(rng.Value))
+  curVal = Trim(SafeStr(rng.Value))
   If curVal = "" Then Exit Sub
 
-  On Error Resume Next
   f1 = ""
   f1 = rng.Validation.Formula1
 
   If f1 <> "" Then
-    cleanFormula = Trim(f1)
+    cleanFormula = Trim(SafeStr(f1))
     If Left(cleanFormula, 1) = "=" Then
       cleanFormula = Mid(cleanFormula, 2)
       bangPos = InStrRev(cleanFormula, "!")
@@ -902,7 +1191,7 @@ Sub SnapDropdown(ByVal ws, ByVal addr)
       parts = Split(cleanFormula, ",")
       For Each partItem In parts
         If NormalizeMatchText(partItem) = NormalizeMatchText(curVal) Then
-          rng.Value = Trim(CStr(partItem))
+          rng.Value = Trim(SafeStr(partItem))
           Exit Sub
         End If
       Next
@@ -930,25 +1219,63 @@ Sub SnapDropdown(ByVal ws, ByVal addr)
   If matched <> "" Then
     rng.Value = matched
   End If
+  Err.Clear
+End Sub
+
+Sub SnapDropdownAllInRange(ByVal ws, ByVal rangeAddr)
+  Dim r, c, cellObj, topCell, vType
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
+  For r = 1 To 120
+    For c = 1 To 45
+      Set cellObj = ws.Cells(r, c)
+      If Not cellObj.HasFormula Then
+        vType = 0
+        vType = cellObj.Validation.Type
+        If vType <> 0 Then
+          If cellObj.MergeCells Then
+            Set topCell = cellObj.MergeArea.Cells(1, 1)
+            If cellObj.Address = topCell.Address Then
+              If Trim(SafeStr(topCell.Value)) <> "" Then
+                SnapDropdown ws, topCell.Address
+              End If
+            End If
+          Else
+            If Trim(SafeStr(cellObj.Value)) <> "" Then
+              SnapDropdown ws, cellObj.Address
+            End If
+          End If
+        End If
+      End If
+      Err.Clear
+    Next
+  Next
+  Err.Clear
 End Sub
 
 Sub ClearInputs(ByVal ws)
   Dim ranges, rItem
+  On Error Resume Next
+  If ws Is Nothing Then Exit Sub
   ranges = Array("V4", "D8", "F20", "E22", "L22", "E26", "L26", "E30", "E62:E68", "D70", "D72", "F76", "M76", "R76", "D78", "L78", "U78", "B11:B12", "B14:B18", "B36:B60", "B90:B109", "N11:N12", "N14:N18", "N36:N60", "N90:N109", "Z11:Z12", "Z14:Z18", "Z36:Z60", "Z90:Z109")
   For Each rItem In ranges
     ClearRange ws, rItem
   Next
+  Err.Clear
 End Sub
 
 On Error Resume Next
 
+WScript.Echo "STEP: Starting Excel COM"
 Set xl = CreateObject("Excel.Application")
 xl.Visible = False
 xl.DisplayAlerts = False
 xl.EnableEvents = False
+xl.ScreenUpdating = False
 
+WScript.Echo "STEP: Opening template"
 Set wb = xl.Workbooks.Open(${vbsStr(templatePath)}, False, True)
-If Err.Number <> 0 Then
+If Err.Number <> 0 Or wb Is Nothing Then
   WScript.Echo "OPEN_ERROR: (" & Err.Number & ") " & Err.Description
   SafeQuit
   WScript.Quit 1
@@ -956,11 +1283,34 @@ End If
 
 wbRef = "'" & wb.Name & "'"
 Set wsAcl = wb.Worksheets("ACL01")
+Set wsItems = wb.Worksheets("ITEMS")
 
 ${jobBlocks}
 
+WScript.Echo "STEP: Quitting Excel"
 SafeQuit
 `;
+}
+
+async function appendItemsPageToPdf(mainPdfPath, itemsPdfPath) {
+  const [mainBytes, itemsBytes] = await Promise.all([
+    fsp.readFile(mainPdfPath),
+    fsp.readFile(itemsPdfPath),
+  ]);
+
+  const mergedDoc = await PDFDocument.load(mainBytes);
+  const itemsDoc = await PDFDocument.load(itemsBytes);
+  const copiedPages = await mergedDoc.copyPages(
+    itemsDoc,
+    itemsDoc.getPageIndices()
+  );
+
+  for (let i = 0; i < copiedPages.length; i++) {
+    mergedDoc.addPage(copiedPages[i]);
+  }
+
+  const mergedBytes = await mergedDoc.save();
+  await fsp.writeFile(mainPdfPath, mergedBytes);
 }
 
 async function createOutputZip(stagedFiles, zipOutPathArg) {
@@ -970,15 +1320,25 @@ async function createOutputZip(stagedFiles, zipOutPathArg) {
   const zip = new JSZip();
   const pdfFolder = zip.folder("PDF");
   const txtFolder = zip.folder("TXT");
+  const excelFolder = zip.folder("EXCEL");
 
   for (let i = 0; i < stagedFiles.length; i++) {
     const item = stagedFiles[i];
-    const [pdfBuf, txtBuf] = await Promise.all([
+    const reads = [
       fsp.readFile(item.pdfSourcePath),
       fsp.readFile(item.txtSourcePath),
-    ]);
+    ];
+    if (item.excelSourcePath) {
+      reads.push(fsp.readFile(item.excelSourcePath));
+    }
+
+    const [pdfBuf, txtBuf, excelBuf] = await Promise.all(reads);
     pdfFolder.file(`${item.baseName}.pdf`, pdfBuf);
     txtFolder.file(`${item.baseName}.txt`, txtBuf);
+
+    if (excelBuf) {
+      excelFolder.file(path.basename(item.excelSourcePath), excelBuf);
+    }
   }
 
   const zipBuffer = await zip.generateAsync({
@@ -1045,11 +1405,12 @@ class AclRoroGeneratorService {
             baseName: record.sourceFileName,
             jobTempDir,
             aclCells,
+            hasOverflow: record.hasOverflow,
           });
         }
       }
 
-      const vbsCode = buildMinimalBatchVbScript({
+      const vbsCode = buildFastBatchVbScript({
         templatePath: this.templatePath,
         jobs,
       });
@@ -1073,7 +1434,12 @@ class AclRoroGeneratorService {
         const job = jobs[i];
         const outEntries = await fsp.readdir(job.jobTempDir);
         const txtFile = outEntries.find((f) => /\.txt$/i.test(f));
-        const pdfFile = outEntries.find((f) => /\.pdf$/i.test(f));
+        const pdfFile = outEntries.find(
+          (f) => /\.pdf$/i.test(f) && f.toLowerCase() !== ITEMS_OVERFLOW_PDF_NAME
+        );
+        const excelFile = outEntries.find((f) =>
+          /\.(xlsx|xls|xlsm)$/i.test(f)
+        );
 
         if (!txtFile || !pdfFile) {
           throw new Error(
@@ -1083,10 +1449,25 @@ class AclRoroGeneratorService {
           );
         }
 
+        const pdfSourcePath = path.join(job.jobTempDir, pdfFile);
+        const itemsPdfPath = path.join(job.jobTempDir, ITEMS_OVERFLOW_PDF_NAME);
+
+        if (job.hasOverflow) {
+          try {
+            await fsp.access(itemsPdfPath);
+            await appendItemsPageToPdf(pdfSourcePath, itemsPdfPath);
+          } catch (_) {
+            // Keep main PDF if ITEMS overflow PDF was not created
+          }
+        }
+
         stagedFiles.push({
           baseName: job.baseName,
           txtSourcePath: path.join(job.jobTempDir, txtFile),
-          pdfSourcePath: path.join(job.jobTempDir, pdfFile),
+          pdfSourcePath,
+          excelSourcePath: excelFile
+            ? path.join(job.jobTempDir, excelFile)
+            : null,
         });
       }
 
@@ -1098,8 +1479,11 @@ class AclRoroGeneratorService {
         files: stagedFiles.map((s) => s.baseName),
       };
     } catch (err) {
-      const detail = err?.stdout ? `\n${err.stdout.trim()}` : "";
-      throw new Error(`${err.message}${detail}`);
+      const detail = [err?.stdout, err?.stderr]
+        .map((s) => String(s || "").trim())
+        .filter(Boolean)
+        .join("\n");
+      throw new Error(`${err.message}${detail ? `\n${detail}` : ""}`);
     } finally {
       await fsp.rm(workRoot, { recursive: true, force: true }).catch(() => {});
     }
